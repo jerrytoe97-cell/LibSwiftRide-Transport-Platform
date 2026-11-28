@@ -106,6 +106,7 @@ enum KycDocumentType {
   INSURANCE
   INSPECTION
   PROFILE_PHOTO
+  VEHICLE_PHOTOS
 }
 
 enum FavouritePlaceType {
@@ -176,6 +177,12 @@ model User {
   referrals           User[]              @relation("UserReferrals")
   referralRewards     Referral[]          @relation("ReferralOwner")
   referralRecord      Referral?           @relation("ReferredUser")
+  countyBookings      CountyBooking[]
+  countyPickupsReported CountyBooking[] @relation("CountyPickupReporter")
+  countyCashReceiptsRecorded CountyCashReceipt[] @relation("CountyReceiptActor")
+  countyCashRefundsRecorded CountyCashRefund[] @relation("CountyRefundActor")
+  countyCashMovementsRecorded CountyCashMovement[] @relation("CountyMovementActor")
+  countyAdminActions CountyAdminAction[]
   driver              Driver?
   fleet               Fleet?              @relation("FleetManager")
   rides               Ride[]              @relation("PassengerRides")
@@ -197,8 +204,20 @@ model User {
   deliveries          Delivery[]          @relation("DeliveryCustomer")
   ridePasses          RidePass[]
   mfaCredential       MfaCredential?
+  profilePhoto        ProfilePhoto?
   createdAt           DateTime            @default(now())
   updatedAt           DateTime            @updatedAt
+}
+
+model ProfilePhoto {
+  id        String   @id @default(uuid())
+  userId    String   @unique
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bytes     Bytes
+  mimeType  String
+  sizeBytes Int
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
 model MfaCredential {
@@ -260,9 +279,14 @@ model Driver {
   status              DriverStatus         @default(OFFLINE)
   licenseNumber       String               @unique
   nationalIdRef       String?
+  residentialAddress  String?
+  dateOfBirth         DateTime?
   onboardingStep      String               @default("PROFILE")
   approvedById        String?
   verifiedAt          DateTime?
+  countyTrips         CountyTrip[]
+  countyCashReceipts  CountyCashReceipt[]
+  countyCashMovements CountyCashMovement[]
   rides               Ride[]
   vehicle             Vehicle?
   createdAt           DateTime             @default(now())
@@ -286,10 +310,14 @@ model Vehicle {
   year                  Int
   color                 String
   plateNumber           String    @unique
+  category              String    @default("SEDAN")
   active                Boolean   @default(true)
   inspectionExpiresAt   DateTime?
   insuranceExpiresAt    DateTime?
   registrationExpiresAt DateTime?
+  verifiedPassengerSeats Int?
+  passengerCapacityVerifiedAt DateTime?
+  countyTrips           CountyTrip[]
   complianceVerifiedAt DateTime?
   complianceVerifiedById String?
   complianceVerifiedBy User? @relation("VehicleComplianceReviewer", fields: [complianceVerifiedById], references: [id])
@@ -482,6 +510,9 @@ model LedgerJournal {
   createdAt      DateTime @default(now())
   postingTransaction BigInt @default(dbgenerated("txid_current()"))
   entries        LedgerEntry[]
+  countyCashReceipt CountyCashReceipt?
+  countyCashRefund CountyCashRefund?
+  countyCashMovement CountyCashMovement?
 
   @@index([reference, createdAt])
 }
@@ -948,4 +979,173 @@ model AuditLog {
   @@index([entityType, entityId])
   @@index([actorId, createdAt])
   @@index([createdAt(sort: Desc)])
+}
+
+enum CountyTripStatus {
+  SCHEDULED
+  DEPARTED
+  COMPLETED
+  CANCELLED
+}
+
+enum CountyBookingStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+model CountyTrip {
+  id               String @id @default(uuid())
+  driverId         String
+  driver           Driver @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  vehicleId        String
+  vehicle          Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  vehicleSnapshot  Json
+  originCounty     String
+  destinationCounty String
+  pickupPoint      String
+  destinationPoint String
+  pickupAt         DateTime @db.Timestamptz(3)
+  seatCapacity     Int
+  reservedSeats    Int @default(0)
+  farePerSeatMinor Int
+  currency         String
+  status           CountyTripStatus @default(SCHEDULED)
+  idempotencyKey   String
+  requestHash      String
+  departedAt       DateTime? @db.Timestamptz(3)
+  completedAt      DateTime? @db.Timestamptz(3)
+  cancelledAt      DateTime? @db.Timestamptz(3)
+  createdAt        DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime @updatedAt @db.Timestamptz(3)
+  bookings         CountyBooking[]
+  adminActions     CountyAdminAction[]
+
+  @@unique([driverId, idempotencyKey])
+  @@index([originCounty, destinationCounty, status, pickupAt])
+  @@index([driverId, pickupAt])
+  @@index([driverId, updatedAt])
+  @@index([status, pickupAt, id])
+}
+
+model CountyBooking {
+  id                String @id @default(uuid())
+  tripId            String
+  trip              CountyTrip @relation(fields: [tripId], references: [id], onDelete: Restrict)
+  passengerId       String
+  passenger         User @relation(fields: [passengerId], references: [id], onDelete: Restrict)
+  seats             Int
+  status            CountyBookingStatus @default(PENDING)
+  totalMinor        Int
+  driverShareMinor  Int
+  companyShareMinor Int
+  currency          String
+  idempotencyKey    String
+  requestHash       String
+  pickupConfirmedAt DateTime? @db.Timestamptz(3)
+  pickupConfirmedById String?
+  pickupConfirmedBy User? @relation("CountyPickupReporter", fields: [pickupConfirmedById], references: [id], onDelete: Restrict)
+  cashReceipt       CountyCashReceipt?
+  adminActions      CountyAdminAction[]
+  createdAt         DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @db.Timestamptz(3)
+
+  @@unique([passengerId, idempotencyKey])
+  @@index([tripId, status])
+  @@index([passengerId, createdAt])
+  @@index([passengerId, updatedAt])
+}
+
+enum CountyCashMovementType {
+  COMMISSION_COLLECTION
+  REIMBURSEMENT
+}
+
+model CountyCashReceipt {
+  id String @id @default(uuid())
+  bookingId String @unique
+  booking CountyBooking @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  driverId String
+  driver Driver @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  amountMinor Int
+  driverShareMinor Int
+  companyShareMinor Int
+  currency String
+  journalId String @unique
+  journal LedgerJournal @relation(fields: [journalId], references: [id], onDelete: Restrict)
+  actorId String
+  actor User @relation("CountyReceiptActor", fields: [actorId], references: [id], onDelete: Restrict)
+  idempotencyKey String
+  requestHash String
+  evidenceReference String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  refunds CountyCashRefund[]
+  @@unique([actorId, idempotencyKey])
+  @@index([driverId, currency, createdAt])
+}
+
+model CountyCashRefund {
+  id String @id @default(uuid())
+  receiptId String
+  receipt CountyCashReceipt @relation(fields: [receiptId], references: [id], onDelete: Restrict)
+  amountMinor Int
+  companyShareMinor Int
+  receivableReleaseMinor Int
+  reimbursementMinor Int
+  currency String
+  journalId String @unique
+  journal LedgerJournal @relation(fields: [journalId], references: [id], onDelete: Restrict)
+  actorId String
+  actor User @relation("CountyRefundActor", fields: [actorId], references: [id], onDelete: Restrict)
+  idempotencyKey String
+  requestHash String
+  reason String
+  evidenceReference String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  @@unique([actorId, idempotencyKey])
+  @@index([receiptId, createdAt])
+}
+
+model CountyCashMovement {
+  id String @id @default(uuid())
+  driverId String
+  driver Driver @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  type CountyCashMovementType
+  amountMinor Int
+  currency String
+  journalId String @unique
+  journal LedgerJournal @relation(fields: [journalId], references: [id], onDelete: Restrict)
+  actorId String
+  actor User @relation("CountyMovementActor", fields: [actorId], references: [id], onDelete: Restrict)
+  idempotencyKey String
+  requestHash String
+  evidenceReference String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  @@unique([actorId, idempotencyKey])
+  @@index([driverId, currency, createdAt])
+}
+
+enum CountyAdminActionType {
+  TRIP_CANCELLED
+  BOOKING_CANCELLED
+  TRIP_UPDATED
+}
+
+model CountyAdminAction {
+  id String @id @default(uuid())
+  actorId String
+  actor User @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  tripId String
+  trip CountyTrip @relation(fields: [tripId], references: [id], onDelete: Restrict)
+  bookingId String?
+  booking CountyBooking? @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  action CountyAdminActionType
+  idempotencyKey String
+  requestHash String
+  reason String
+  result Json
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  @@unique([actorId, idempotencyKey])
+  @@index([tripId, createdAt])
 }

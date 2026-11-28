@@ -42,17 +42,23 @@ describe("production environment safeguards", () => {
     expect(parseEnvironment(production)).toMatchObject({ NODE_ENV: "production", PAYMENTS_ENABLED: false });
   });
 
-  it("accepts Mapbox routing only with a server-side token", () => {
+  it("accepts Google routing only with a server-side key", () => {
     expect(parseEnvironment({
       ...production,
-      ROUTING_PROVIDER: "mapbox",
-      ROUTING_API_URL: "https://api.mapbox.com/directions/v5/mapbox/driving",
-      MAPBOX_ROUTING_TOKEN: "mapbox-routing-token-value"
-    })).toMatchObject({ ROUTING_PROVIDER: "mapbox" });
+      ROUTING_PROVIDER: "google",
+      ROUTING_API_URL: "https://routes.googleapis.com/directions/v2:computeRoutes",
+      GOOGLE_MAPS_SERVER_API_KEY: "google-server-key-value"
+    })).toMatchObject({ ROUTING_PROVIDER: "google" });
     expect(() => parseEnvironment({
       ...production,
-      ROUTING_PROVIDER: "mapbox",
-      ROUTING_API_URL: "https://api.mapbox.com/directions/v5/mapbox/driving"
+      ROUTING_PROVIDER: "google",
+      ROUTING_API_URL: "https://routes.googleapis.com/directions/v2:computeRoutes"
+    })).toThrow("Invalid environment");
+    expect(() => parseEnvironment({
+      ...production,
+      ROUTING_PROVIDER: "google",
+      ROUTING_API_URL: "https://routing.example.test/computeRoutes",
+      GOOGLE_MAPS_SERVER_API_KEY: "google-server-key-value"
     })).toThrow("Invalid environment");
   });
 
@@ -68,6 +74,17 @@ describe("production environment safeguards", () => {
       ROUTING_PROVIDER: "google",
       ROUTING_API_URL: "https://routes.googleapis.com/directions/v2:computeRoutes"
     })).toThrow("GOOGLE_ROUTES_API_KEY");
+  });
+
+  it("normalizes either existing Google credential name without exposing it to clients", () => {
+    const google = { ...production, ROUTING_PROVIDER: "google", ROUTING_API_URL: "https://routes.googleapis.com/directions/v2:computeRoutes" };
+    for (const key of ["GOOGLE_ROUTES_API_KEY", "GOOGLE_MAPS_SERVER_API_KEY"]) {
+      expect(parseEnvironment({ ...google, [key]: "fictional-google-credential" })).toMatchObject({
+        GOOGLE_ROUTES_API_KEY: "fictional-google-credential",
+        GOOGLE_MAPS_SERVER_API_KEY: "fictional-google-credential"
+      });
+    }
+    expect(() => parseEnvironment({ ...production, ROUTING_PROVIDER: "mapbox" })).toThrow("MAPBOX_ROUTING_TOKEN");
   });
 
   it("requires complete protected email configuration when production delivery is enabled", () => {

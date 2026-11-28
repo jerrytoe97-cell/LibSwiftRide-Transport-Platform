@@ -18,6 +18,23 @@ describe("Resend email delivery request", () => {
 });
 
 describe("Zoho SMTP email delivery", () => {
+  it("uses STARTTLS with a separate authentication mailbox and support sender", () => {
+    const transport = createZohoSmtpTransport({ host: "smtppro.zoho.com", port: 587, secure: false, user: "admin@example.test", appPassword: "test-only-app-password" });
+    expect(transport.options).toMatchObject({
+      port: 587, secure: false, requireTLS: true,
+      auth: { user: "admin@example.test" },
+      tls: { minVersion: "TLSv1.2", rejectUnauthorized: true }
+    });
+    const message = createZohoEmailMessage(
+      { id: "staging-test", to: "recipient@example.test", title: "Staging test", body: "Fictional staging message" },
+      "support@example.test", "support@example.test"
+    );
+    expect(message).toMatchObject({ from: "LibSwiftRide Support <support@example.test>", replyTo: "support@example.test" });
+    expect(JSON.stringify(message)).not.toContain("admin@example.test");
+    expect(JSON.stringify(message)).not.toContain("test-only-app-password");
+    transport.close();
+  });
+
   it("requires authenticated TLS with certificate verification", () => {
     const transport = createZohoSmtpTransport({ host: "smtppro.zoho.com", port: 465, secure: true, user: "support@libswiftride.com", appPassword: "test-only-app-password" });
     expect((transport.options as Record<string, unknown>)).toMatchObject({

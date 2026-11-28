@@ -1,6 +1,6 @@
 databases:
   - name: libswiftride-production-postgres
-    plan: basic-1gb
+    plan: basic-256mb
     region: frankfurt
     databaseName: libswiftride
     user: libswiftride
@@ -20,7 +20,7 @@ services:
   - type: web
     name: libswiftride-api
     runtime: docker
-    plan: standard
+    plan: starter
     region: frankfurt
     dockerfilePath: ./Dockerfile
     dockerCommand: node apps/api/dist/server.js
@@ -43,7 +43,7 @@ services:
           name: libswiftride-production-redis
           property: connectionString
       - key: CORS_ORIGINS
-        sync: false
+        value: https://libswiftride-web.onrender.com,https://libswiftride-passenger.onrender.com,https://libswiftride-driver.onrender.com,https://libswiftride-fleet.onrender.com,https://libswiftride-admin.onrender.com,https://libswiftride-dispatcher.onrender.com,https://libswiftride-business.onrender.com
       - key: JWT_ACCESS_SECRET
         generateValue: true
       - key: JWT_REFRESH_SECRET

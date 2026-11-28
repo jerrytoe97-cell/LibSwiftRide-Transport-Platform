@@ -26,6 +26,7 @@ export const environmentSchema = z.object({
   GEOCODING_API_TOKEN: optionalSecret,
   GEOCODING_ENABLED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
   SURGE_PRICING_ENABLED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
+  GOOGLE_MAPS_SERVER_API_KEY: optionalSecret,
   ROUTING_TIMEOUT_MS: z.coerce.number().int().min(500).max(30_000).default(8_000),
   ROUTE_POINT_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(30),
   API_PORT: z.coerce.number().int().positive().default(4000),
@@ -160,10 +161,13 @@ export const environmentSchema = z.object({
     if (environment.ROUTING_PROVIDER === "mapbox" && !environment.MAPBOX_ROUTING_TOKEN) {
       context.addIssue({ code: "custom", path: ["MAPBOX_ROUTING_TOKEN"], message: "MAPBOX_ROUTING_TOKEN is required when ROUTING_PROVIDER=mapbox" });
     }
-    if (environment.ROUTING_PROVIDER === "google" && !environment.GOOGLE_ROUTES_API_KEY) {
-      context.addIssue({ code: "custom", path: ["GOOGLE_ROUTES_API_KEY"], message: "GOOGLE_ROUTES_API_KEY is required when ROUTING_PROVIDER=google" });
+    if (environment.ROUTING_PROVIDER === "google" && !environment.GOOGLE_ROUTES_API_KEY && !environment.GOOGLE_MAPS_SERVER_API_KEY) {
+      context.addIssue({ code: "custom", path: ["GOOGLE_MAPS_SERVER_API_KEY"], message: "GOOGLE_ROUTES_API_KEY or GOOGLE_MAPS_SERVER_API_KEY is required when ROUTING_PROVIDER=google" });
     }
-    for (const [field, secret] of [["JWT_ACCESS_SECRET", environment.JWT_ACCESS_SECRET], ["JWT_REFRESH_SECRET", environment.JWT_REFRESH_SECRET], ["PAYMENT_WEBHOOK_SECRET", environment.PAYMENT_WEBHOOK_SECRET], ["MFA_ENCRYPTION_KEY", environment.MFA_ENCRYPTION_KEY ?? ""], ["RESEND_API_KEY", environment.RESEND_API_KEY ?? ""], ["ZOHO_SMTP_APP_PASSWORD", environment.ZOHO_SMTP_APP_PASSWORD ?? ""]] as const) {
+    if (environment.ROUTING_PROVIDER === "google" && environment.ROUTING_API_URL !== "https://routes.googleapis.com/directions/v2:computeRoutes") {
+      context.addIssue({ code: "custom", path: ["ROUTING_API_URL"], message: "Google routing requires the Google Routes computeRoutes URL" });
+    }
+    for (const [field, secret] of [["JWT_ACCESS_SECRET", environment.JWT_ACCESS_SECRET], ["JWT_REFRESH_SECRET", environment.JWT_REFRESH_SECRET], ["PAYMENT_WEBHOOK_SECRET", environment.PAYMENT_WEBHOOK_SECRET], ["MFA_ENCRYPTION_KEY", environment.MFA_ENCRYPTION_KEY ?? ""], ["RESEND_API_KEY", environment.RESEND_API_KEY ?? ""], ["ZOHO_SMTP_APP_PASSWORD", environment.ZOHO_SMTP_APP_PASSWORD ?? ""], ["GOOGLE_MAPS_SERVER_API_KEY", environment.GOOGLE_MAPS_SERVER_API_KEY ?? ""], ["GOOGLE_ROUTES_API_KEY", environment.GOOGLE_ROUTES_API_KEY ?? ""]] as const) {
       if (/replace|example|change|development|test-secret/i.test(secret)) {
         context.addIssue({ code: "custom", path: [field], message: `${field} contains a placeholder value` });
       }
@@ -174,7 +178,7 @@ export const environmentSchema = z.object({
 export function parseEnvironment(environment: NodeJS.ProcessEnv) {
   const parsed = environmentSchema.safeParse(environment);
   if (!parsed.success) throw new Error(`Invalid environment: ${parsed.error.message}`);
-  return { ...parsed.data, corsOrigins: parsed.data.CORS_ORIGINS.split(",").map((origin) => origin.trim()) };
+  return { ...parsed.data, GOOGLE_ROUTES_API_KEY: parsed.data.GOOGLE_ROUTES_API_KEY ?? parsed.data.GOOGLE_MAPS_SERVER_API_KEY, GOOGLE_MAPS_SERVER_API_KEY: parsed.data.GOOGLE_MAPS_SERVER_API_KEY ?? parsed.data.GOOGLE_ROUTES_API_KEY, corsOrigins: parsed.data.CORS_ORIGINS.split(",").map((origin) => origin.trim()) };
 }
 
 const parsed = environmentSchema.safeParse(process.env);
@@ -184,5 +188,7 @@ if (!parsed.success) {
 
 export const config = {
   ...parsed.data,
+  GOOGLE_ROUTES_API_KEY: parsed.data.GOOGLE_ROUTES_API_KEY ?? parsed.data.GOOGLE_MAPS_SERVER_API_KEY,
+  GOOGLE_MAPS_SERVER_API_KEY: parsed.data.GOOGLE_MAPS_SERVER_API_KEY ?? parsed.data.GOOGLE_ROUTES_API_KEY,
   corsOrigins: parsed.data.CORS_ORIGINS.split(",").map((origin) => origin.trim())
 };

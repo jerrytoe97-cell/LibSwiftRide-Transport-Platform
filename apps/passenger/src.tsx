@@ -1,10 +1,12 @@
+import { CountyTravel, TravelServiceNav, useCountyTravelRoute } from "@libswiftride/ui";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { ApiRequestError, apiClient, message as translatedMessage, money, passengerMessage, rideStatusLabel, supportedLocales, type SupportedLocale } from "@libswiftride/sdk";
 import { Map, Shell, Stat, useNetworkStatus } from "@libswiftride/ui";
 import { getMostAccuratePosition } from "./geolocation.js";
 import { canRequestFare, canConfirmBooking, isValidBookingQuote, type PassengerProfile } from "./trip-input.js";
-import { reverseGeocode, searchAddresses } from "./reverse-geocoding.js";
+import { reverseGeocode as reverseServerGeocode, searchAddresses } from "./reverse-geocoding.js";
+import { estimateValidationError, quoteRequestBody, reverseGeocode } from "./booking.js";
 import "@libswiftride/ui/styles.css";
 
 type Quote = {
@@ -20,7 +22,6 @@ type Quote = {
   route: { geometry: Array<[number, number]> };
 };
 type PaymentMethod = "CASH" | "ORANGE_MONEY" | "MTN_MOMO" | "STRIPE" | "WALLET";
-type MobileMoneyDisplay = { method: "ORANGE_MONEY" | "MTN_MOMO"; paymentNumber: string };
 type Ride = {
   id: string;
   status: string;
@@ -33,11 +34,22 @@ type Ride = {
   scheduledFor?: string | null;
   payment?: { status: string; method: string } | null;
   driver?: {
-    user: { firstName: string; lastName: string };
+    user: { firstName: string; lastName: string; phone?: string; photoAvailable?: boolean; photoUrl?: string };
     vehicle: { make: string; model: string; color: string; plateNumber: string } | null;
     rating: { average: number | null; count: number };
   } | null;
 };
+
+function PrivatePhoto({ path, alt }: { path?: string | undefined; alt: string }) {
+  const [source, setSource] = useState("");
+  useEffect(() => {
+    let objectUrl = ""; let active = true;
+    if (!path) { setSource(""); return; }
+    apiClient.download(path).then((blob) => { if (active) { objectUrl = URL.createObjectURL(blob); setSource(objectUrl); } }).catch(() => setSource(""));
+    return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [path]);
+  return source ? <img className="profile-photo" src={source} alt={alt} /> : <div className="profile-photo profile-photo-fallback" role="img" aria-label={`${alt} default avatar`}>LS</div>;
+}
 type Notification = { id: string; title: string; body: string; readAt: string | null };
 type FavouritePlace = { id: string; type: "HOME" | "WORK" | "CUSTOM"; label: string; address: string; latitude: number; longitude: number };
 type ChatMessage = { id: string; senderId: string; content: string; createdAt: string };
@@ -57,7 +69,7 @@ type Receipt = {
 };
 
 type Location = { address: string; latitude: number; longitude: number };
-type PlaceSuggestion = { mapbox_id: string; name: string; place_formatted?: string; full_address?: string; coordinates?: [number, number] };
+type PlaceSuggestion = { placeId: string; name: string; placeFormatted?: string; coordinates?: [number, number] };
 type RideOption = "ECONOMY" | "PREMIUM" | "BUSINESS";
 type SosCategory = "MEDICAL" | "SECURITY" | "CRASH" | "HARASSMENT" | "OTHER";
 const defaultLocations = {
@@ -65,18 +77,20 @@ const defaultLocations = {
   destination: { address: "Samuel K. Doe Sports Complex, Paynesville", latitude: 6.3058, longitude: -10.7492 }
 };
 
+const googleMapsBrowserKey = (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_GOOGLE_MAPS_BROWSER_API_KEY?.trim();
 const greaterMonroviaPlaces: PlaceSuggestion[] = [
-  { mapbox_id: "local:broad-street", name: "Broad Street", place_formatted: "Monrovia, Liberia", coordinates: [-10.8074, 6.3156] },
-  { mapbox_id: "local:skd", name: "Samuel K. Doe Sports Complex", place_formatted: "Paynesville, Liberia", coordinates: [-10.7492, 6.3058] },
-  { mapbox_id: "local:elwa", name: "ELWA Junction", place_formatted: "Paynesville, Liberia", coordinates: [-10.7031, 6.2647] },
-  { mapbox_id: "local:red-light", name: "Red Light Market", place_formatted: "Paynesville, Liberia", coordinates: [-10.7057, 6.2901] },
-  { mapbox_id: "local:tubman-boulevard", name: "Tubman Boulevard", place_formatted: "Sinkor, Monrovia, Liberia", coordinates: [-10.7739, 6.2871] },
-  { mapbox_id: "local:spriggs-payne", name: "Spriggs Payne Airport", place_formatted: "Sinkor, Monrovia, Liberia", coordinates: [-10.7587, 6.2891] },
-  { mapbox_id: "local:duala", name: "Duala Market", place_formatted: "Monrovia, Liberia", coordinates: [-10.795, 6.363] },
-  { mapbox_id: "local:mamba-point", name: "Mamba Point", place_formatted: "Monrovia, Liberia", coordinates: [-10.806, 6.3264] }
+  { placeId: "local:broad-street", name: "Broad Street", placeFormatted: "Monrovia, Liberia", coordinates: [-10.8074, 6.3156] },
+  { placeId: "local:skd", name: "Samuel K. Doe Sports Complex", placeFormatted: "Paynesville, Liberia", coordinates: [-10.70213, 6.25694] },
+  { placeId: "local:elwa", name: "ELWA Junction", placeFormatted: "Paynesville, Liberia", coordinates: [-10.7031, 6.2647] },
+  { placeId: "local:red-light", name: "Red Light Market", placeFormatted: "Paynesville, Liberia", coordinates: [-10.7057, 6.2901] },
+  { placeId: "local:tubman-boulevard", name: "Tubman Boulevard", placeFormatted: "Sinkor, Monrovia, Liberia", coordinates: [-10.7739, 6.2871] },
+  { placeId: "local:spriggs-payne", name: "Spriggs Payne Airport", placeFormatted: "Sinkor, Monrovia, Liberia", coordinates: [-10.7587, 6.2891] },
+  { placeId: "local:duala", name: "Duala Market", placeFormatted: "Monrovia, Liberia", coordinates: [-10.795, 6.363] },
+  { placeId: "local:mamba-point", name: "Mamba Point", placeFormatted: "Monrovia, Liberia", coordinates: [-10.806, 6.3264] }
 ];
 
 function PlaceSearchField({ label, value, onChange }: { label: string; value: Location; onChange: (location: Location) => void }) {
+  const sessionToken = useRef(crypto.randomUUID());
   const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState("");
@@ -92,13 +106,25 @@ function PlaceSearchField({ label, value, onChange }: { label: string; value: Lo
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       const normalizedQuery = query.toLocaleLowerCase();
-      const localSuggestions = greaterMonroviaPlaces.filter((place) => `${place.mapbox_id} ${place.name} ${place.place_formatted ?? ""}`.toLocaleLowerCase().includes(normalizedQuery));
+      const localSuggestions = greaterMonroviaPlaces.filter((place) => `${place.name} ${place.placeFormatted ?? ""}`.toLocaleLowerCase().includes(normalizedQuery));
       setSuggestions(localSuggestions);
       setSearching(true);
       setSearchError("");
       try {
-        const places = await searchAddresses(query, AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]));
-        const remoteSuggestions: PlaceSuggestion[] = places.map((place) => ({ mapbox_id: place.id, name: place.address, coordinates: [place.longitude, place.latitude] }));
+        let remoteSuggestions: PlaceSuggestion[];
+        if (googleMapsBrowserKey) {
+        const response = await fetch("https://places.googleapis.com/v1/places:autocomplete", { method: "POST", signal: controller.signal, headers: { "content-type": "application/json", "x-goog-api-key": googleMapsBrowserKey }, body: JSON.stringify({ input: query, sessionToken: sessionToken.current, includedRegionCodes: ["lr"], languageCode: "en", locationBias: { circle: { center: { latitude: 6.3, longitude: -10.78 }, radius: 30000 } } }) });
+        if (!response.ok) throw new Error("Search unavailable");
+        const result = await response.json() as { suggestions?: Array<{ placePrediction?: { placeId?: string; text?: { text?: string }; structuredFormat?: { mainText?: { text?: string }; secondaryText?: { text?: string } } } }> };
+        remoteSuggestions = (result.suggestions ?? []).flatMap(({ placePrediction }) => {
+          if (!placePrediction?.placeId) return [];
+          const secondary = placePrediction.structuredFormat?.secondaryText?.text;
+          return [{ placeId: placePrediction.placeId, name: placePrediction.structuredFormat?.mainText?.text ?? placePrediction.text?.text ?? "Location", ...(secondary ? { placeFormatted: secondary } : {}) }];
+        });
+        } else {
+          const places = await searchAddresses(query, AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]));
+          remoteSuggestions = places.map(place => ({ placeId: place.id, name: place.address, coordinates: [place.longitude, place.latitude] }));
+        }
         if (!controller.signal.aborted) setSuggestions([...localSuggestions, ...remoteSuggestions.filter((remote) => !localSuggestions.some((local) => local.name.toLocaleLowerCase() === remote.name.toLocaleLowerCase()))].slice(0, 6));
       } catch (error) {
         if (!controller.signal.aborted && (error as Error).name !== "AbortError") setSearchError("Full address lookup is unavailable. Search a supported landmark (ELWA, Broad Street or SKD), or use a saved place.");
@@ -109,14 +135,29 @@ function PlaceSearchField({ label, value, onChange }: { label: string; value: Lo
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [value.address, value.latitude]);
 
-  function selectSuggestion(suggestion: PlaceSuggestion) {
+  async function selectSuggestion(suggestion: PlaceSuggestion) {
     if (suggestion.coordinates) {
-      onChange({ address: [suggestion.name, suggestion.place_formatted].filter(Boolean).join(", "), longitude: suggestion.coordinates[0], latitude: suggestion.coordinates[1] });
+      onChange({ address: [suggestion.name, suggestion.placeFormatted].filter(Boolean).join(", "), longitude: suggestion.coordinates[0], latitude: suggestion.coordinates[1] });
       setSuggestions([]);
       setSearchError("");
       return;
     }
-    setSearchError("That location could not be selected. Try another result.");
+    if (!googleMapsBrowserKey) return;
+    setSearching(true);
+    setSearchError("");
+    try {
+      const response = await fetch(`https://places.googleapis.com/v1/places/${encodeURIComponent(suggestion.placeId)}`, { headers: { "x-goog-api-key": googleMapsBrowserKey, "x-goog-fieldmask": "id,displayName,formattedAddress,location" } });
+      if (!response.ok) throw new Error("Location details unavailable");
+      const result = await response.json() as { formattedAddress?: string; displayName?: { text?: string }; location?: { latitude?: number; longitude?: number } };
+      if (!Number.isFinite(result.location?.latitude) || !Number.isFinite(result.location?.longitude)) throw new Error("Location has no coordinates");
+      onChange({ address: result.formattedAddress ?? result.displayName?.text ?? suggestion.name, longitude: result.location!.longitude!, latitude: result.location!.latitude! });
+      setSuggestions([]);
+      sessionToken.current = crypto.randomUUID();
+    } catch {
+      setSearchError("That location could not be selected. Try another result.");
+    } finally {
+      setSearching(false);
+    }
   }
 
   return <div className="place-search">
@@ -124,15 +165,15 @@ function PlaceSearchField({ label, value, onChange }: { label: string; value: Lo
     {searching && <small role="status">Searching Greater Monrovia…</small>}
     {searchError && <small className="place-search-error" role="alert">{searchError}</small>}
     {suggestions.length > 0 && <div className="place-suggestions" role="listbox" aria-label={`${label} suggestions`}>
-      {suggestions.map((suggestion) => <button type="button" role="option" aria-selected="false" key={suggestion.mapbox_id} onClick={() => void selectSuggestion(suggestion)}>
-        <strong>{suggestion.name}</strong><small>{suggestion.place_formatted ?? suggestion.full_address ?? "Liberia"}</small>
+      {suggestions.map((suggestion) => <button type="button" role="option" aria-selected="false" key={suggestion.placeId} onClick={() => void selectSuggestion(suggestion)}>
+        <strong>{suggestion.name}</strong><small>{suggestion.placeFormatted ?? "Liberia"}</small>
       </button>)}
     </div>}
     <small>Choose an address or landmark from the suggestions to confirm its map position.</small>
   </div>;
 }
 
-function App() {
+function RideApp() {
   const networkOnline = useNetworkStatus();
   const [quotedResult, setQuote] = useState<Quote | null>(null);
   const [quotedInput, setQuotedInput] = useState("");
@@ -140,8 +181,7 @@ function App() {
   const [message, setMessage] = useState("");
   const [promo, setPromo] = useState("");
   const [activePromotions, setActivePromotions] = useState<ActivePromotion[]>([]);
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("CASH");
-  const [mobileMoney, setMobileMoney] = useState<MobileMoneyDisplay | null>(null);
+  const paymentMethod: PaymentMethod = "CASH";
   const [rides, setRides] = useState<Ride[]>([]);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [unread, setUnread] = useState(0);
@@ -165,8 +205,9 @@ function App() {
   const [pickup, setPickup] = useState<Location>(defaultLocations.pickup);
   const [destination, setDestination] = useState<Location>(defaultLocations.destination);
   const [locating, setLocating] = useState(false);
-  const [booking, setBooking] = useState(false);
+  const [gpsAccuracyM, setGpsAccuracyM] = useState<number | null>(null);
   const [quoting, setQuoting] = useState(false);
+  const [booking, setBooking] = useState(false);
   const [cancelRideId, setCancelRideId] = useState<string | null>(null);
   const [cancelReason, setCancelReason] = useState("Plans changed");
   const [cancelling, setCancelling] = useState(false);
@@ -316,26 +357,13 @@ function App() {
     };
   }, [trackedRideId]);
 
-  useEffect(() => {
-    if (paymentMethod !== "ORANGE_MONEY" && paymentMethod !== "MTN_MOMO") {
-      setMobileMoney(null);
-      return;
-    }
-    setMobileMoney(null);
-    apiClient.request<{ data: MobileMoneyDisplay }>(`/payments/mobile-money/${paymentMethod}/display`)
-      .then((response) => setMobileMoney(response.data))
-      .catch((error: Error) => setMessage(error.message));
-  }, [paymentMethod]);
 
   async function getQuote() {
     const requestedInput = bookingInput;
-    if (!networkOnline) {
-      setMessage("You are offline. Reconnect before requesting a fare estimate.");
-      return;
-    }
-    if (!canRequestFare(pickup, destination)) {
+    const validationError = estimateValidationError(networkOnline, pickup, destination);
+    if (validationError) {
       setQuote(null);
-      setMessage("Enter a valid pickup and destination at two different locations.");
+      setMessage(validationError);
       return;
     }
     try {
@@ -343,7 +371,7 @@ function App() {
       setQuote(null);
       const response = await apiClient.request<{ data: Quote }>("/rides/quote", {
         method: "POST",
-        body: JSON.stringify({ ...locations, rideType: rideOption, promoCode: promo || undefined })
+        body: quoteRequestBody(pickup, destination, rideOption, promo)
       });
       if (currentInput.current !== requestedInput) return;
       if (!isValidBookingQuote(response.data)) throw new ApiRequestError("INVALID_QUOTE", "The API returned an invalid route or fare. Please retry.");
@@ -356,10 +384,21 @@ function App() {
       if (error instanceof ApiRequestError) {
         if (error.code === "INVALID_LOCATION") setMessage("Enter a valid pickup and destination at two different locations.");
         else if (error.code === "ROUTE_UNAVAILABLE") setMessage("No driving route is available between these locations. Choose another pickup or destination.");
-        else if (["NETWORK_FAILURE", "ROUTING_NETWORK_FAILURE"].includes(error.code)) setMessage("Network failure. Check your connection and try the estimate again.");
+        else if (error.code === "ROUTING_CONFIGURATION_ERROR") setMessage("Ride estimates are unavailable because the routing service needs configuration. Please contact LibSwiftRide support.");
+        else if (error.code === "ROUTING_RATE_LIMITED") setMessage("Routing is busy right now. Wait a moment, then try the estimate again.");
+        else if (["ROUTING_PROVIDER_FAILURE", "ROUTING_RESPONSE_INVALID"].includes(error.code)) setMessage("Routing is temporarily unavailable. Please try the estimate again shortly.");
+        else if (["NETWORK_FAILURE", "ROUTING_NETWORK_FAILURE"].includes(error.code)) setMessage("The routing service could not be reached. Check your connection and try again.");
         else setMessage(error.message);
       } else setMessage("Network failure. Check your connection and try the estimate again.");
     } finally { setQuoting(false); }
+  }
+
+  async function uploadProfilePhoto(file?: File) {
+    if (!file) return;
+    try {
+      await apiClient.request("/profile/photo", { method: "PUT", headers: { "content-type": file.type }, body: file });
+      setMessage("Profile photo updated securely.");
+    } catch (error) { setMessage((error as Error).message); }
   }
 
   async function book() {
@@ -430,9 +469,10 @@ function App() {
     const pickupAtRequest = pickup;
     getMostAccuratePosition(navigator.geolocation)
       .then(async (position) => {
+        setGpsAccuracyM(Math.round(position.coords.accuracy));
         let address = `GPS pickup (${position.coords.latitude.toFixed(5)}, ${position.coords.longitude.toFixed(5)})`;
         let lookupWarning = "";
-        try { address = await reverseGeocode(position.coords.latitude, position.coords.longitude); }
+        try { address = googleMapsBrowserKey ? await reverseGeocode(position.coords.latitude, position.coords.longitude, googleMapsBrowserKey) : await reverseServerGeocode(position.coords.latitude, position.coords.longitude); }
         catch { lookupWarning = " Address lookup is unavailable; GPS coordinates are retained. Verify the map pin or select a nearby landmark manually."; }
         setPickup((current) => current === pickupAtRequest ? { address, latitude: position.coords.latitude, longitude: position.coords.longitude } : current);
         setQuote(null);
@@ -535,6 +575,7 @@ function App() {
 
   return (
     <Shell product="Passenger" demoRole="PASSENGER">
+      <TravelServiceNav county={false} />
       <div className="toolbar">
         <div><span className="eyebrow">{passengerMessage(locale, "passengerHome")}</span><h1>{passengerMessage(locale, "whereTo")}</h1></div>
         <label>Language<select aria-label="Language" value={locale} onChange={(event) => changeLocale(event.target.value as SupportedLocale)}>{supportedLocales.map((value) => <option key={value} value={value}>{value === "en" ? "English" : "Français"}</option>)}</select></label>
@@ -548,6 +589,7 @@ function App() {
         <div className="panel form">
           <PlaceSearchField label={translatedMessage(locale, "pickup")} value={pickup} onChange={(location) => { setPickup(location); setQuote(null); setMessage(""); }} />
           <button className="link-button" type="button" disabled={locating} onClick={useCurrentPickup}>{passengerMessage(locale, locating ? "findingLocation" : "useGps")}</button>
+          {gpsAccuracyM != null && <small role="status">GPS accuracy: about {gpsAccuracyM} m</small>}
           <PlaceSearchField label={translatedMessage(locale, "destination")} value={destination} onChange={(location) => { setDestination(location); setQuote(null); setMessage(""); }} />
           {favourites.length > 0 && <div className="saved-place-shortcuts" aria-label={passengerMessage(locale, "savedPlaces")}>
             {favourites.slice(0, 4).map((place) => <button key={place.id} type="button" onClick={() => selectFavourite(place, "destination")}>
@@ -573,25 +615,17 @@ function App() {
           </div>
           <label>
             {translatedMessage(locale, "payment")}
-            <select value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value as PaymentMethod)}>
+            <select value={paymentMethod} disabled aria-label={translatedMessage(locale, "payment")}>
               <option value="CASH">{passengerMessage(locale, "cash")}</option>
-              <option value="ORANGE_MONEY">Orange Money</option>
-              <option value="MTN_MOMO">MTN MoMo</option>
-              <option value="STRIPE">Stripe</option>
-              <option value="WALLET">Wallet</option>
             </select>
           </label>
-          {mobileMoney && (
-            <div className="notice" role="status">
-              Send payment to <strong>{mobileMoney.paymentNumber}</strong> using {mobileMoney.method === "ORANGE_MONEY" ? "Orange Money" : "MTN MoMo"}.
-              Confirm the recipient name before sending.
-            </div>
-          )}
+          <p className="notice">{passengerMessage(locale, "cashPaymentHint")}</p>
           {trackedRideId && <p className="notice" role="status">Live tracking: {trackingStatus === "live" ? "connected" : trackingStatus === "reconnecting" ? "reconnecting" : "connecting"}{etaSeconds ? ` · driver ETA ${Math.ceil(etaSeconds / 60)} min` : ""}</p>}
           <div className="toolbar">
             <button className="action" type="button" disabled={!networkOnline || quoting || !canRequestFare(pickup, destination)} onClick={() => void getQuote()}>{quoting ? "Calculating…" : translatedMessage(locale, "getEstimate")}</button>
             <button className="action" disabled={!networkOnline || booking || quoting || locating || Boolean(activeRide) || !bookingValid} onClick={book}>{passengerMessage(locale, booking ? "requesting" : activeRide ? "activeRideExists" : "confirmRide")}</button>
           </div>
+          {!quoting && estimateValidationError(networkOnline, pickup, destination) && <small className="place-search-error" role="status">{estimateValidationError(networkOnline, pickup, destination)}</small>}
           {quote && (
             <div className="estimate-card" aria-live="polite">
               <div><span className="eyebrow">{passengerMessage(locale, "estimatedTrip")}</span><h2>{money(quote.fareMinor, quote.currency, locale)}</h2></div>
@@ -622,7 +656,8 @@ function App() {
           })}
         </div>
         {activeRide.driver ? <div className="driver-details">
-          <div><strong>{activeRide.driver.user.firstName} {activeRide.driver.user.lastName}</strong><p>{activeRide.driver.rating.count ? `â˜… ${activeRide.driver.rating.average?.toFixed(1)} from ${activeRide.driver.rating.count} ratings` : "New driver Â· no ratings yet"}</p></div>
+          <PrivatePhoto path={activeRide.driver.user.photoAvailable ? activeRide.driver.user.photoUrl : undefined} alt={`${activeRide.driver.user.firstName} ${activeRide.driver.user.lastName}`} />
+          <div><strong>{activeRide.driver.user.firstName} {activeRide.driver.user.lastName}</strong><p>{activeRide.driver.rating.count ? `★ ${activeRide.driver.rating.average?.toFixed(1)} from ${activeRide.driver.rating.count} ratings` : "New driver · no ratings yet"}</p>{activeRide.driver.user.phone && <><p>{activeRide.driver.user.phone}</p><a className="action contact-link" href={`tel:${activeRide.driver.user.phone}`}>Call Driver</a></>}</div>
           <div><strong>{activeRide.driver.vehicle ? `${activeRide.driver.vehicle.color} ${activeRide.driver.vehicle.make} ${activeRide.driver.vehicle.model}` : "Vehicle details pending"}</strong><p>{activeRide.driver.vehicle?.plateNumber ?? "Plate pending"}</p></div>
         </div> : <p>{passengerMessage(locale, "matchingDriver")}</p>}
         {activeRide.status === "DRIVER_ARRIVED" && <button className="action" onClick={() => transitionRide(activeRide.id, "PASSENGER_BOARDED")}>{passengerMessage(locale, "confirmVehicle")}</button>}
@@ -630,6 +665,10 @@ function App() {
         <button className="action danger" type="button" onClick={() => { setCancelRideId(activeRide.id); setCancelReason("Plans changed"); }}>{passengerMessage(locale, "cancelRide")}</button>
         <p className="notice">{passengerMessage(locale, activeRide.payment?.status === "CAPTURED" ? "paymentConfirmed" : activeRide.paymentMethod === "CASH" ? "cashPaymentHint" : "electronicPaymentHint")}</p>
       </section>}
+      <section className="panel">
+        <h2>Profile photo</h2><p>JPEG, PNG, or WebP · maximum 2 MB.</p>
+        <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { void uploadProfilePhoto(event.target.files?.[0]); event.currentTarget.value = ""; }} />
+      </section>
       {sosRideId && <section className="panel" aria-labelledby="sos-title">
         <span className="eyebrow">{passengerMessage(locale, "emergencyAssistance")}</span>
         <h2 id="sos-title">{passengerMessage(locale, "sendSosAlert")}</h2>
@@ -770,4 +809,8 @@ function App() {
   );
 }
 
+function App() {
+  const county = useCountyTravelRoute();
+  return county ? <div className="county-app-shell"><Shell product="Passenger" demoRole="PASSENGER"><TravelServiceNav county /><CountyTravel mode="PASSENGER" /></Shell></div> : <RideApp />;
+}
 createRoot(document.getElementById("root")!).render(<React.StrictMode><App /></React.StrictMode>);

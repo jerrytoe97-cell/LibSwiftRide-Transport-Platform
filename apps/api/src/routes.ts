@@ -1,3 +1,4 @@
+import { countyTravelApi } from "./county-routes.js";
 import { createHash, randomBytes } from "node:crypto";
 import { Router } from "express";
 import { rateLimit } from "express-rate-limit";
@@ -38,10 +39,14 @@ import { provisionVehicle } from "./services/vehicle-provisioning.js";
 import { completeKycDocument, submitKyc, reviewKyc } from "./services/kyc-operations.js";
 import { SecurityOperationError } from "./services/security-operation.js";
 import { requireActiveAdministrator } from "./services/active-administrator.js";
+import { adminOperationalSnapshot, businessTravelReport, utcMonthBounds } from "./services/operational-dashboards.js";
 
 import { SafetyOperationError, updateSafetyIncident, escalateSafetyIncident, safetyContact } from "./services/safety-operations.js";
+import { PROFILE_PHOTO_MAX_BYTES, canShareRideContact, profilePhotoMimeTypes, validateProfilePhoto } from "./services/profile-photo.js";
+import { canReplaceKycDocument, missingKycDocumentTypes, requiredKycDocumentTypes } from "./services/driver-onboarding.js";
 
 export const api = Router();
+api.use("/county-travel", countyTravelApi);
 const asyncRoute = (handler: (req: any, res: any) => Promise<unknown>) =>
   (req: any, res: any, next: any) => Promise.resolve(handler(req, res)).catch((error) => {
     if (error instanceof SecurityOperationError) return res.status(error.status).json({ error: { code: error.code, message: error.message } });
@@ -54,6 +59,24 @@ const financialRoute = (handler: (req: any, res: any) => Promise<unknown>) => as
     throw error;
   }
 });
+
+api.get("/profile/photo", authenticate, asyncRoute(async (req, res) => {
+  const photo = await prisma.profilePhoto.findUnique({ where: { userId: req.user!.sub } });
+  if (!photo) return res.status(404).json({ error: { code: "PROFILE_PHOTO_NOT_FOUND", message: "No profile photo has been uploaded" } });
+  res.setHeader("content-type", photo.mimeType);
+  res.setHeader("cache-control", "private, no-store");
+  res.send(Buffer.from(photo.bytes));
+}));
+
+api.put("/profile/photo", authenticate, authorize("PASSENGER", "DRIVER"), asyncRoute(async (req, res) => {
+  const mimeType = String(req.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
+  if (!profilePhotoMimeTypes.includes(mimeType as typeof profilePhotoMimeTypes[number])) return res.status(415).json({ error: { code: "PROFILE_PHOTO_TYPE_UNSUPPORTED", message: "Profile photos must be JPEG, PNG, or WebP images" } });
+  const bytes = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+  const validated = validateProfilePhoto(bytes, mimeType);
+  const photo = await prisma.profilePhoto.upsert({ where: { userId: req.user!.sub }, update: { bytes, ...validated }, create: { userId: req.user!.sub, bytes, ...validated } });
+  await writeAudit({ actorId: req.user!.sub, action: "PROFILE_PHOTO_UPDATED", entityType: "ProfilePhoto", entityId: photo.id, ipAddress: req.ip, metadata: { mimeType: validated.mimeType, sizeBytes: validated.sizeBytes } });
+  res.json({ data: { available: true, maxBytes: PROFILE_PHOTO_MAX_BYTES } });
+}));
 
 const registration = z.object({
   phone: z.string().transform((value, context) => {
@@ -468,17 +491,16 @@ api.get("/payments/mobile-money/:method/display", authenticate, authorize("PASSE
   res.json({ data: { method, paymentNumber } });
 }));
 
-api.post("/rides/quote", authenticate, asyncRoute(async (req, res) => {
+api.post("/rides/quote", authenticate, authorize("PASSENGER"), asyncRoute(async (req, res) => {
   const input = quoteInput.extend({ promoCode: z.string().optional(), rideType }).parse(req.body);
   const promo = input.promoCode ? await prisma.promoCode.findFirst({ where: { code: input.promoCode.toUpperCase(), active: true, startsAt: { lte: new Date() }, expiresAt: { gte: new Date() } } }) : null;
   try {
-    const route = await calculateRoadRoute(input.pickup, input.destination);
+    const route = await calculateRoadRoute(input.pickup, input.destination, undefined, { requestId: req.id });
     const fare = calculateFare({ distanceM: route.distanceM, durationSec: route.durationSec, demandMultiplier: await currentDemandMultiplier(input.pickup), ...(promo ? { promo } : {}) });
     res.json({ data: { ...fare, rideType: input.rideType, route: { geometry: route.geometry } } });
   } catch (error) {
     if (!(error instanceof RoutingError)) throw error;
-    const status = error.code === "ROUTING_NETWORK_FAILURE" ? 503 : 422;
-    res.status(status).json({ error: { code: error.code, message: error.message } });
+    res.status(error.httpStatus).json({ error: { code: error.code, message: error.message } });
   }
 }));
 
@@ -635,12 +657,29 @@ api.post("/promos/validate", authenticate, authorize("PASSENGER"), asyncRoute(as
 }));
 
 api.get("/rides/:id", authenticate, asyncRoute(async (req, res) => {
-  const ride = await prisma.ride.findUnique({ where: { id: req.params.id }, include: { driver: { include: { user: true, vehicle: true } }, payment: true } });
+  const ride = await prisma.ride.findUnique({ where: { id: req.params.id }, include: { passenger: { select: { id: true, firstName: true, lastName: true, phone: true, profilePhoto: { select: { id: true } } } }, driver: { include: { user: { select: { id: true, firstName: true, lastName: true, phone: true, profilePhoto: { select: { id: true } } } }, vehicle: true } }, payment: true } });
   if (!ride) return res.status(404).json({ error: { code: "NOT_FOUND", message: "Ride not found" } });
   const ownsRide = ride.passengerId === req.user!.sub || ride.driver?.userId === req.user!.sub;
   if (!ownsRide && !["ADMIN", "SUPPORT"].includes(req.user!.role)) return res.status(403).json({ error: { code: "FORBIDDEN", message: "Ride access denied" } });
+  const shareContact = canShareRideContact(ride, req.user!.sub);
   const driverRating = ride.driver ? await ratingSummary(ride.driver.userId) : null;
-  res.json({ data: { ...publicRide(ride), driver: ride.driver ? { ...publicDriver(ride.driver), rating: driverRating } : null } });
+  const { passenger, ...rideWithoutPassenger } = ride;
+  const rideData = publicRide(rideWithoutPassenger);
+  const driver = ride.driver ? { ...publicDriver(ride.driver), user: { id: ride.driver.user.id, firstName: ride.driver.user.firstName, lastName: ride.driver.user.lastName, ...(shareContact && ride.passengerId === req.user!.sub ? { phone: ride.driver.user.phone, photoAvailable: Boolean(ride.driver.user.profilePhoto), photoUrl: `/rides/${ride.id}/peer-photo` } : {}) }, rating: driverRating } : null;
+  const passengerContact = shareContact && ride.driver?.userId === req.user!.sub ? { id: passenger.id, firstName: passenger.firstName, lastName: passenger.lastName, phone: passenger.phone, photoAvailable: Boolean(passenger.profilePhoto), photoUrl: `/rides/${ride.id}/peer-photo` } : undefined;
+  res.setHeader("cache-control", "private, no-store");
+  res.json({ data: { ...rideData, driver, ...(passengerContact ? { passenger: passengerContact } : {}) } });
+}));
+
+api.get("/rides/:id/peer-photo", authenticate, asyncRoute(async (req, res) => {
+  const ride = await prisma.ride.findUnique({ where: { id: req.params.id }, include: { driver: { select: { userId: true } } } });
+  if (!ride || !canShareRideContact(ride, req.user!.sub)) return res.status(404).json({ error: { code: "PROFILE_PHOTO_NOT_FOUND", message: "Profile photo is unavailable" } });
+  const peerId = ride.passengerId === req.user!.sub ? ride.driver!.userId : ride.passengerId;
+  const photo = await prisma.profilePhoto.findUnique({ where: { userId: peerId } });
+  if (!photo) return res.status(404).json({ error: { code: "PROFILE_PHOTO_NOT_FOUND", message: "Profile photo is unavailable" } });
+  res.setHeader("content-type", photo.mimeType);
+  res.setHeader("cache-control", "private, no-store");
+  res.send(Buffer.from(photo.bytes));
 }));
 
 api.get("/rides/:id/receipt", authenticate, asyncRoute(async (req, res) => {
@@ -804,7 +843,7 @@ api.post("/rides/:id/transitions", authenticate, authorize("PASSENGER", "DRIVER"
 }));
 
 api.post("/drivers/rides/:id/accept", authenticate, authorize("DRIVER"), asyncRoute(async (req, res) => {
-  const driver = await prisma.driver.findUnique({ where: { userId: req.user!.sub }, select: { id: true } });
+  const driver = await prisma.driver.findUnique({ where: { userId: req.user!.sub }, include: { vehicle: true, kycCase: true } });
   if (!driver) return res.status(404).json({ error: { code: "DRIVER_NOT_FOUND", message: "Driver profile not found" } });
   const accepted = await prisma.$transaction(async (tx) => {
     await lockIdentity(tx, req.user!.sub);
@@ -1125,17 +1164,26 @@ api.post("/notifications/:id/read", authenticate, asyncRoute(async (req, res) =>
 }));
 
 api.post("/drivers/onboarding", authenticate, authorize("DRIVER"), asyncRoute(async (req, res) => {
-  const input = z.object({ licenseNumber: z.string().min(4), nationalIdRef: z.string().min(4) }).parse(req.body);
+  const input = z.object({
+    firstName: z.string().trim().min(2).max(80), lastName: z.string().trim().min(2).max(80),
+    residentialAddress: z.string().trim().min(5).max(240),
+    dateOfBirth: z.coerce.date().refine((date) => date <= new Date(Date.now() - 18 * 365.2425 * 86_400_000) && date >= new Date(Date.now() - 85 * 365.2425 * 86_400_000), "Driver must be between 18 and 85 years old"),
+    licenseNumber: z.string().trim().min(4).max(80), nationalIdRef: z.string().trim().min(4).max(120),
+    vehicle: z.object({ make: z.string().trim().min(2).max(80), model: z.string().trim().min(1).max(80), year: z.number().int().min(1990).max(new Date().getUTCFullYear() + 1), color: z.string().trim().min(2).max(40), plateNumber: z.string().trim().min(3).max(30), category: z.enum(["SEDAN", "SUV", "MOTORBIKE", "VAN"]) })
+  }).parse(req.body);
+  const { firstName, lastName, vehicle, ...driverInput } = input;
   const driver = await prisma.$transaction(async (tx) => {
     await lockIdentity(tx, req.user!.sub);
     const existing = await tx.driver.findUnique({ where: { userId: req.user!.sub }, include: { kycCase: true } });
     if (existing && (existing.verifiedAt || existing.status === "SUSPENDED" || existing.status === "ON_TRIP" || (existing.kycCase && !["DRAFT", "REJECTED"].includes(existing.kycCase.status)))) {
       throw Object.assign(new Error("Verified or locked identity requires administrator review"), { status: 409, code: "IDENTITY_LOCKED" });
     }
-    const result = await tx.driver.upsert({ where: { userId: req.user!.sub }, update: { ...input, onboardingStep: "DOCUMENTS" }, create: { userId: req.user!.sub, ...input, onboardingStep: "DOCUMENTS" } });
-    await tx.kycCase.upsert({ where: { driverId: result.id }, update: {}, create: { driverId: result.id } });
-    await tx.auditLog.create({ data: { actorId: req.user!.sub, action: "DRIVER_IDENTITY_SUBMITTED", entityType: "Driver", entityId: result.id } });
-    return result;
+    await tx.user.update({ where: { id: req.user!.sub }, data: { firstName, lastName } });
+    const saved = await tx.driver.upsert({ where: { userId: req.user!.sub }, update: { ...driverInput, onboardingStep: "DOCUMENTS" }, create: { userId: req.user!.sub, ...driverInput, onboardingStep: "DOCUMENTS" } });
+    await tx.vehicle.upsert({ where: { driverId: saved.id }, update: { ...vehicle, active: false }, create: { driverId: saved.id, ...vehicle, active: false } });
+    await tx.kycCase.upsert({ where: { driverId: saved.id }, update: {}, create: { driverId: saved.id } });
+    await tx.auditLog.create({ data: { actorId: req.user!.sub, action: "DRIVER_IDENTITY_SUBMITTED", entityType: "Driver", entityId: saved.id } });
+    return saved;
   });
   res.json({ data: driver });
 }));
@@ -1148,6 +1196,11 @@ api.get("/drivers/me/onboarding", authenticate, authorize("DRIVER"), asyncRoute(
       onboardingStep: true,
       verifiedAt: true,
       status: true,
+      licenseNumber: true,
+      nationalIdRef: true,
+      residentialAddress: true,
+      dateOfBirth: true,
+      user: { select: { firstName: true, lastName: true, phone: true } },
       kycCase: {
         select: {
           id: true,
@@ -1159,13 +1212,13 @@ api.get("/drivers/me/onboarding", authenticate, authorize("DRIVER"), asyncRoute(
           documents: { select: { type: true, expiresAt: true, createdAt: true, sizeBytes: true, scanStatus: true } }
         }
       },
-      vehicle: { select: { id: true, make: true, model: true, plateNumber: true, active: true } }
+      vehicle: { select: { id: true, make: true, model: true, year: true, color: true, plateNumber: true, category: true, active: true } }
     }
   });
   res.json({ data: driver });
 }));
 
-const kycDocumentType = z.enum(["NATIONAL_ID", "DRIVER_LICENSE", "VEHICLE_REGISTRATION", "INSURANCE", "INSPECTION", "PROFILE_PHOTO"]);
+const kycDocumentType = z.enum(["NATIONAL_ID", "DRIVER_LICENSE", "VEHICLE_REGISTRATION", "INSURANCE", "INSPECTION", "VEHICLE_PHOTOS", "PROFILE_PHOTO"]);
 const kycMimeType = z.enum(allowedKycMimeTypes);
 
 api.get("/drivers/kyc/uploads/config", authenticate, authorize("DRIVER"), asyncRoute(async (_req, res) => {
@@ -1179,7 +1232,7 @@ api.post("/drivers/kyc/uploads", authenticate, authorize("DRIVER"), asyncRoute(a
   const driver = await prisma.driver.findUnique({ where: { userId: req.user!.sub } });
   if (!driver) return res.status(404).json({ error: { code: "DRIVER_NOT_FOUND", message: "Complete driver onboarding first" } });
   const kycCase = await prisma.kycCase.upsert({ where: { driverId: driver.id }, update: {}, create: { driverId: driver.id } });
-  if (!["DRAFT", "REJECTED"].includes(kycCase.status)) return res.status(409).json({ error: { code: "KYC_LOCKED", message: "Documents cannot be changed during review" } });
+  if (!canReplaceKycDocument(kycCase.status, input.type, kycCase.rejectionCode)) return res.status(409).json({ error: { code: "KYC_LOCKED", message: kycCase.status === "REJECTED" ? "Only documents requested by the reviewer may be replaced" : "Documents cannot be changed during review" } });
   const intent = await createKycUploadIntent({ caseId: kycCase.id, type: input.type, mimeType: input.mimeType, sizeBytes: input.sizeBytes });
   await writeAudit({ actorId: req.user!.sub, action: "KYC_UPLOAD_AUTHORIZED", entityType: "KycCase", entityId: kycCase.id, ipAddress: req.ip, metadata: { type: input.type, mimeType: input.mimeType, sizeBytes: input.sizeBytes, fictional: config.KYC_FICTIONAL_ONLY } });
   res.status(201).json({ data: intent });
@@ -1189,7 +1242,7 @@ api.post("/drivers/kyc/uploads/complete", authenticate, authorize("DRIVER"), asy
   const input = z.object({ type: kycDocumentType, storageKey: z.string().min(20).max(300), mimeType: kycMimeType, sizeBytes: z.number().int().positive().max(config.KYC_UPLOAD_MAX_BYTES), checksum: z.string().regex(/^[a-f0-9]{64}$/i) }).parse(req.body);
   const driver = await prisma.driver.findUnique({ where: { userId: req.user!.sub }, include: { kycCase: true } });
   if (!driver?.kycCase) return res.status(404).json({ error: { code: "KYC_NOT_STARTED", message: "Complete driver onboarding first" } });
-  if (!["DRAFT", "REJECTED"].includes(driver.kycCase.status)) return res.status(409).json({ error: { code: "KYC_LOCKED", message: "Documents cannot be changed during review" } });
+  if (!canReplaceKycDocument(driver.kycCase.status, input.type, driver.kycCase.rejectionCode)) return res.status(409).json({ error: { code: "KYC_LOCKED", message: driver.kycCase.status === "REJECTED" ? "Only documents requested by the reviewer may be replaced" : "Documents cannot be changed during review" } });
   if (!input.storageKey.startsWith(`kyc/quarantine/${driver.kycCase.id}/${input.type}/`)) return res.status(403).json({ error: { code: "KYC_UPLOAD_FORBIDDEN", message: "Upload does not belong to this verification case" } });
   let verified: Awaited<ReturnType<typeof verifyAndScanKycObject>>;
   try {
@@ -1212,12 +1265,14 @@ api.post("/drivers/kyc/uploads/complete", authenticate, authorize("DRIVER"), asy
 }));
 
 api.post("/drivers/kyc/submit", authenticate, authorize("DRIVER"), asyncRoute(async (req, res) => {
-  const driver = await prisma.driver.findUnique({ where: { userId: req.user!.sub }, include: { user: { select: { email: true } }, kycCase: { include: { documents: true } } } });
+  const driver = await prisma.driver.findUnique({ where: { userId: req.user!.sub }, include: { user: { select: { email: true } }, vehicle: true, kycCase: { include: { documents: true } } } });
   if (!driver?.kycCase) return res.status(422).json({ error: { code: "KYC_NOT_STARTED", message: "Upload verification documents first" } });
   if (!["DRAFT", "REJECTED"].includes(driver.kycCase.status)) return res.status(409).json({ error: { code: "KYC_LOCKED", message: "Verification has already been submitted" } });
-  const required = ["DRIVER_LICENSE", "VEHICLE_REGISTRATION", "INSURANCE", "INSPECTION", "PROFILE_PHOTO"];
-  const clean = new Set(driver.kycCase.documents.filter((document) => document.scanStatus === "CLEAN").map((document) => document.type));
-  if (required.some((type) => !clean.has(type as any))) return res.status(422).json({ error: { code: "KYC_DOCUMENTS_REQUIRED", message: "All five required documents must upload and pass scanning" } });
+  const profileComplete = Boolean(driver.residentialAddress && driver.dateOfBirth && driver.licenseNumber && driver.nationalIdRef);
+  const vehicleComplete = Boolean(driver.vehicle?.make && driver.vehicle.model && driver.vehicle.year && driver.vehicle.color && driver.vehicle.plateNumber && driver.vehicle.category);
+  if (!profileComplete || !vehicleComplete) return res.status(422).json({ error: { code: "ONBOARDING_INCOMPLETE", message: "Complete driver and vehicle information before submission" } });
+  const missing = missingKycDocumentTypes(driver.kycCase.documents);
+  if (missing.length) return res.status(422).json({ error: { code: "KYC_DOCUMENTS_REQUIRED", message: `Required documents are missing or not clean: ${missing.join(", ")}` } });
   const { submitted } = await submitKyc(req.user!.sub);
   const applicationReceived = transactionalEmailContent({ template: "driver-application-received" });
   await Promise.all([
@@ -1229,17 +1284,18 @@ api.post("/drivers/kyc/submit", authenticate, authorize("DRIVER"), asyncRoute(as
 
 api.get("/admin/kyc", authenticate, authorize("ADMIN"), asyncRoute(async (req, res) => {
   const status = z.enum(["SUBMITTED", "UNDER_REVIEW", "APPROVED", "REJECTED", "EXPIRED"]).optional().parse(req.query.status);
-  const cases = await prisma.kycCase.findMany({ where: status ? { status } : {}, include: { driver: { select: { id: true, user: { select: { id: true, firstName: true, lastName: true } }, vehicle: { select: { id: true, make: true, model: true, year: true, color: true, plateNumber: true, active: true } } } }, documents: { select: { id: true, type: true, mimeType: true, sizeBytes: true, scanStatus: true, createdAt: true } }, reviewer: { select: { id: true, firstName: true, lastName: true } } }, orderBy: { submittedAt: "asc" }, take: 100 });
+  const cases = await prisma.kycCase.findMany({ where: status ? { status } : { status: { in: ["SUBMITTED", "UNDER_REVIEW"] } }, include: { driver: { select: { id: true, residentialAddress: true, dateOfBirth: true, licenseNumber: true, nationalIdRef: true, user: { select: { id: true, firstName: true, lastName: true } }, vehicle: { select: { id: true, make: true, model: true, year: true, color: true, plateNumber: true, category: true, active: true } } } }, documents: { select: { id: true, type: true, mimeType: true, sizeBytes: true, scanStatus: true, createdAt: true } }, reviewer: { select: { id: true, firstName: true, lastName: true } } }, orderBy: { submittedAt: "asc" }, take: 100 });
   res.json({ data: cases });
 }));
 
 api.post("/admin/kyc/:id/review", authenticate, authorize("ADMIN"), asyncRoute(async (req, res) => {
-  const input = z.object({ decision: z.enum(["APPROVED", "REJECTED"]), rejectionCode: z.string().max(80).optional(), rejectionNotes: z.string().max(500).optional() }).refine((value) => value.decision === "APPROVED" || Boolean(value.rejectionCode), "Rejection code is required").parse(req.body);
-  const existing = await prisma.kycCase.findUnique({ where: { id: req.params.id }, include: { driver: { include: { user: { select: { email: true } } } }, documents: { select: { type: true, scanStatus: true } } } });
+  const input = z.object({ decision: z.enum(["APPROVED", "REJECTED"]), rejectedDocumentTypes: z.array(z.enum(requiredKycDocumentTypes)).min(1).optional(), rejectionNotes: z.string().trim().min(5).max(500).optional() }).refine((value) => value.decision === "APPROVED" || Boolean(value.rejectedDocumentTypes?.length && value.rejectionNotes), "Rejected documents and a reason are required").parse(req.body);
+  const existing = await prisma.kycCase.findUnique({ where: { id: req.params.id }, include: { driver: { include: { user: { select: { email: true } }, vehicle: true } }, documents: { select: { type: true, scanStatus: true } } } });
   if (!existing || !["SUBMITTED", "UNDER_REVIEW"].includes(existing.status)) return res.status(409).json({ error: { code: "KYC_NOT_REVIEWABLE", message: "KYC case is not reviewable" } });
-  const requiredDocuments = ["DRIVER_LICENSE", "VEHICLE_REGISTRATION", "INSURANCE", "INSPECTION", "PROFILE_PHOTO"];
-  if (input.decision === "APPROVED" && requiredDocuments.some((type) => !existing.documents.some((document) => document.type === type && document.scanStatus === "CLEAN"))) return res.status(422).json({ error: { code: "KYC_DOCUMENTS_NOT_CLEAN", message: "All required documents must pass scanning before approval" } });
-  const { result } = await reviewKyc({ caseId: existing.id, actorId: req.user!.sub, ...input });
+  if (input.decision === "APPROVED" && missingKycDocumentTypes(existing.documents).length) return res.status(422).json({ error: { code: "KYC_DOCUMENTS_NOT_CLEAN", message: "All required documents must pass scanning before approval" } });
+  if (input.decision === "APPROVED" && !(existing.driver.residentialAddress && existing.driver.dateOfBirth && existing.driver.vehicle?.category)) return res.status(422).json({ error: { code: "ONBOARDING_INCOMPLETE", message: "Driver and vehicle details must be complete before approval" } });
+  const rejectionCode = input.decision === "REJECTED" ? `DOCUMENTS:${input.rejectedDocumentTypes!.join(",")}` : null;
+  const { result } = await reviewKyc({ caseId: existing.id, actorId: req.user!.sub, ...input, ...(rejectionCode ? { rejectionCode } : {}) });
   const reviewNotice = input.decision === "APPROVED"
     ? transactionalEmailContent({ template: "kyc-approved" })
     : transactionalEmailContent({ template: "kyc-rejected", ...(input.rejectionNotes ? { reason: input.rejectionNotes } : {}) });
@@ -1475,7 +1531,7 @@ api.get("/drivers/me/dashboard", authenticate, authorize("DRIVER"), asyncRoute(a
     prisma.rating.aggregate({ where: { subjectId: req.user!.sub }, _avg: { score: true }, _count: true }),
     prisma.ride.findFirst({
       where: { driverId: driver.id, status: { in: ["DRIVER_ASSIGNED", "DRIVER_ARRIVING", "DRIVER_ARRIVED", "PASSENGER_BOARDED", "IN_PROGRESS"] } },
-      include: { passenger: { select: { firstName: true, lastName: true, phone: true } } },
+      include: { passenger: { select: { id: true, firstName: true, lastName: true, phone: true, profilePhoto: { select: { id: true } } } } },
       orderBy: { requestedAt: "desc" }
     }),
     prisma.notification.count({ where: { userId: req.user!.sub, readAt: null } }),
@@ -1494,7 +1550,7 @@ api.get("/drivers/me/dashboard", authenticate, authorize("DRIVER"), asyncRoute(a
       performance: { completedRides: earnings._count, cancelledRides, completionRate: earnings._count + cancelledRides ? earnings._count / (earnings._count + cancelledRides) : 0 },
       wallet,
       rating: { average: rating._avg.score, count: rating._count },
-      activeRide,
+      activeRide: activeRide ? { ...activeRide, passenger: { id: activeRide.passenger.id, firstName: activeRide.passenger.firstName, lastName: activeRide.passenger.lastName, phone: activeRide.passenger.phone, photoAvailable: Boolean(activeRide.passenger.profilePhoto), photoUrl: `/rides/${activeRide.id}/peer-photo` } } : null,
       unreadNotifications
     }
   });
@@ -1556,17 +1612,19 @@ api.post("/payments/webhooks/:provider", asyncRoute(async (req, res) => {
 }));
 
 api.get("/admin/overview", authenticate, authorize("ADMIN"), asyncRoute(async (_req, res) => {
+  res.setHeader("cache-control", "private, no-store");
   const [activeRides, availableDrivers, captured] = await Promise.all([
     prisma.ride.count({ where: { status: { in: ["SEARCHING", "DRIVER_ASSIGNED", "DRIVER_ARRIVING", "DRIVER_ARRIVED", "PASSENGER_BOARDED", "IN_PROGRESS"] } } }),
     prisma.driver.count({ where: { status: "AVAILABLE" } }),
-    prisma.payment.aggregate({ where: { status: "CAPTURED" }, _sum: { amountMinor: true } })
+    prisma.payment.aggregate({ where: { status: "CAPTURED", currency: "LRD" }, _sum: { amountMinor: true } })
   ]);
   const [users, completedRides, ratings] = await Promise.all([
     prisma.user.groupBy({ by: ["role"], _count: true }),
     prisma.ride.count({ where: { status: "COMPLETED" } }),
     prisma.rating.aggregate({ _avg: { score: true } })
   ]);
-  res.json({ data: { activeRides, availableDrivers, completedRides, users, averageRating: ratings._avg.score, grossBookingsMinor: captured._sum.amountMinor ?? 0, currency: "LRD" } });
+  const operational = await adminOperationalSnapshot(prisma, () => redis.ping());
+  res.json({ data: { activeRides, availableDrivers, completedRides, users, averageRating: ratings._avg.score, grossBookingsMinor: captured._sum.amountMinor ?? 0, currency: "LRD", operational } });
 }));
 
 api.get("/admin/settings/payments", authenticate, authorize("ADMIN"), asyncRoute(async (_req, res) => {
@@ -1593,9 +1651,14 @@ api.get("/corporate/account", authenticate, authorize("BUSINESS_MANAGER", "ADMIN
     include: { employees: { include: { user: { select: { id: true, firstName: true, lastName: true, email: true, status: true } } }, orderBy: { createdAt: "desc" } } }
   });
   if (!account) return res.status(404).json({ error: { code: "ACCOUNT_NOT_FOUND", message: "Corporate account not found" } });
-  const monthStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1));
-  const spend = await prisma.ride.aggregate({ where: { corporateEmployee: { accountId: account.id }, requestedAt: { gte: monthStart }, status: { not: "CANCELLED" } }, _sum: { fareMinor: true }, _count: true });
-  res.json({ data: { ...account, currentMonth: { rides: spend._count, spendMinor: spend._sum.fareMinor ?? 0, remainingBudgetMinor: Math.max(0, account.monthlyBudgetMinor - (spend._sum.fareMinor ?? 0)), currency: "LRD" } } });
+  const period = utcMonthBounds();
+  const spend = await prisma.ride.aggregate({ where: { corporateEmployee: { accountId: account.id }, requestedAt: { gte: period.from, lt: period.to }, status: { not: "CANCELLED" } }, _sum: { fareMinor: true }, _count: true });
+  res.json({ data: { ...account, currentMonth: { rides: spend._count, spendMinor: spend._sum.fareMinor ?? 0, remainingBudgetMinor: Math.max(0, account.monthlyBudgetMinor - (spend._sum.fareMinor ?? 0)), currency: "LRD", periodFrom: period.from, periodTo: period.to } } });
+}));
+
+api.get("/corporate/rides", authenticate, authorize("BUSINESS_MANAGER", "ADMIN"), asyncRoute(async (req, res) => {
+  res.setHeader("cache-control", "private, no-store");
+  res.json(await businessTravelReport(prisma, { id: req.user!.sub, role: req.user!.role }, req.query));
 }));
 
 api.post("/corporate/employees", authenticate, authorize("BUSINESS_MANAGER", "ADMIN"), asyncRoute(async (req, res) => {

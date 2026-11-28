@@ -81,6 +81,7 @@ test-results/
 playwright-report/
 apps/api/prisma/dev.db
 .codex-corepack/
+.codex-runtime/
 .preview-runtime/
 
 # parcel-bundler cache (https://parceljs.org/)

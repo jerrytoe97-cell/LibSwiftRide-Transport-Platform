@@ -9,7 +9,7 @@ production backend resources without replacing the seven static frontends.
 | --- | --- |
 | Type / runtime | Web Service / Docker |
 | Name | `libswiftride-api` |
-| Region / instance | Frankfurt / Standard |
+| Region / instance | Frankfurt / Starter |
 | Dockerfile | `./Dockerfile` |
 | Build command | None; Render builds the Dockerfile with BuildKit |
 | Pre-deploy | `node apps/api/node_modules/prisma/build/index.js migrate deploy --schema apps/api/prisma/schema.prisma` |
@@ -21,7 +21,7 @@ The readiness route checks PostgreSQL and Redis-compatible Key Value access.
 
 ## Production dependencies
 
-- `libswiftride-production-postgres`: Postgres 17, Basic 1 GB, Frankfurt,
+- `libswiftride-production-postgres`: Postgres 17, Basic 256 MB, Frankfurt,
   internal-only access, storage autoscaling enabled.
 - `libswiftride-production-redis`: Key Value Starter, Frankfurt, internal-only
   access, journal-and-snapshot persistence.
@@ -54,8 +54,10 @@ the Blueprint. Do not place their generated values in the repository.
 4. Apply the Blueprint; Prisma migrations run before traffic switches.
 5. Verify `GET /health/live` and `GET /health/ready` both return HTTP 200.
 6. Copy the actual API hostname from Render. For every static frontend set
-   `VITE_API_BASE_URL=https://<actual-api-host>/api/v1` and
+   `VITE_API_URL=https://<actual-api-host>/api/v1` and
    `VITE_WS_URL=wss://<actual-api-host>/ws`, then redeploy it.
 7. Test login, verification, password reset, support, notification email, and
    WebSocket flows. Keep `PAYMENTS_ENABLED=false` until live payment credentials
    and signed webhook verification are ready.
+
+The API also accepts the existing GOOGLE_MAPS_SERVER_API_KEY name for Google Routes. The canonical name is GOOGLE_ROUTES_API_KEY. Browser keys remain separate. Changes to this template do not apply live hosting or billing settings.

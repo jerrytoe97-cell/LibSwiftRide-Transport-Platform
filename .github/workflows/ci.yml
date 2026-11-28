@@ -20,11 +20,14 @@ jobs:
           POSTGRES_PASSWORD: test
         ports: ["5432:5432"]
         options: >-
-          --health-cmd "pg_isready -U postgres"
+          --health-cmd "pg_isready -U test -d libswiftride_test"
           --health-interval 5s --health-timeout 5s --health-retries 10
       redis:
         image: redis:7-alpine
         ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       DATABASE_URL: postgresql://test:test@localhost:5432/libswiftride_test
       REDIS_URL: redis://localhost:6379
@@ -41,6 +44,7 @@ jobs:
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm audit --audit-level high
+      - run: node --test infra/verify-prisma-versions.test.mjs
       - run: pnpm db:generate
       - run: pnpm db:deploy
       - run: pnpm lint
@@ -51,6 +55,12 @@ jobs:
           PGPASSWORD: test
           RECOVERY_DATABASE_URL: postgresql://test:test@localhost:5432/libswiftride_recovery
         run: |
+          # Negative acceptance cases deliberately leave invalid wallet fixtures.
+          # Build a separate, valid journey dataset for the recovery invariant check.
+          psql postgresql://test:test@localhost:5432/postgres --set=ON_ERROR_STOP=1 --command='CREATE DATABASE libswiftride_recovery_source'
+          export DATABASE_URL=postgresql://test:test@localhost:5432/libswiftride_recovery_source
+          pnpm db:deploy
+          TEST_DATABASE_URL="$DATABASE_URL" TEST_REDIS_URL=redis://localhost:6379/1 pnpm --filter @libswiftride/api exec vitest run src/e2e.acceptance.test.ts
           pg_dump "$DATABASE_URL" --format=custom --file=/tmp/libswiftride-test.dump
           psql postgresql://test:test@localhost:5432/postgres --set=ON_ERROR_STOP=1 --command='CREATE DATABASE libswiftride_recovery'
           pg_restore --dbname="$RECOVERY_DATABASE_URL" --exit-on-error /tmp/libswiftride-test.dump

@@ -5,13 +5,27 @@ import { completeKycDocument, reviewKyc, submitKyc } from "./services/kyc-operat
 import { lockIdentity } from "./services/verification-tokens.js";
 afterAll(() => prisma.$disconnect());
 async function fixture() {
-  const user = await prisma.user.create({ data: { phone: `fictional-kyc-${randomUUID()}`, firstName: "Fictional", lastName: "Kyc", passwordHash: "unusable-test", role: "DRIVER", status: "ACTIVE", driver: { create: { licenseNumber: randomUUID(), kycCase: { create: {} } } } }, include: { driver: { include: { kycCase: true } } } });
+  const user = await prisma.user.create({ data: { phone: `fictional-kyc-${randomUUID()}`, firstName: "Fictional", lastName: "Kyc", passwordHash: "unusable-test", role: "DRIVER", status: "ACTIVE", driver: { create: { licenseNumber: randomUUID(), nationalIdRef: randomUUID(), residentialAddress: "Fictional Monrovia address", dateOfBirth: new Date("1990-01-01T00:00:00Z"), vehicle: { create: { make: "Fictional", model: "Test", year: 2025, color: "White", plateNumber: randomUUID(), category: "SEDAN", active: false } }, kycCase: { create: {} } } } }, include: { driver: { include: { kycCase: true } } } });
   const admin = await prisma.user.create({ data: { phone: `fictional-reviewer-${randomUUID()}`, firstName: "Fictional", lastName: "Reviewer", passwordHash: "unusable-test", role: "ADMIN", status: "ACTIVE" } });
   const caseId = user.driver!.kycCase!.id;
-  for (const type of ["DRIVER_LICENSE", "VEHICLE_REGISTRATION", "INSURANCE", "INSPECTION", "PROFILE_PHOTO"] as const) await completeKycDocument({ userId: user.id, caseId, type, storageKey: `kyc/clean/${randomUUID()}`, checksum: "a".repeat(64), sizeBytes: 4, mimeType: "image/jpeg", scannedAt: new Date() });
+  for (const type of ["DRIVER_LICENSE", "NATIONAL_ID", "VEHICLE_REGISTRATION", "INSURANCE", "INSPECTION", "VEHICLE_PHOTOS", "PROFILE_PHOTO"] as const) await completeKycDocument({ userId: user.id, caseId, type, storageKey: `kyc/clean/${randomUUID()}`, checksum: "a".repeat(64), sizeBytes: 4, mimeType: "image/jpeg", scannedAt: new Date() });
   return { user, admin, caseId };
 }
 describe("PostgreSQL KYC concurrency", () => {
+  it.each(["NATIONAL_ID", "VEHICLE_PHOTOS"] as const)("refuses submission without the required %s document", async (type) => {
+    const { user, caseId } = await fixture();
+    await prisma.kycDocument.delete({ where: { kycCaseId_type: { kycCaseId: caseId, type } } });
+    await expect(submitKyc(user.id)).rejects.toMatchObject({ code: "KYC_DOCUMENTS_REQUIRED" });
+    expect((await prisma.kycCase.findUniqueOrThrow({ where: { id: caseId } })).status).toBe("DRAFT");
+    expect(await prisma.auditLog.count({ where: { entityId: caseId, action: "KYC_SUBMITTED" } })).toBe(0);
+  });
+  it("locks non-rejected document types during a rejected-case resubmission", async () => {
+    const { user, caseId } = await fixture();
+    await prisma.kycCase.update({ where: { id: caseId }, data: { status: "REJECTED", rejectionCode: "DOCUMENTS:DRIVER_LICENSE" } });
+    const before = await prisma.kycDocument.findUniqueOrThrow({ where: { kycCaseId_type: { kycCaseId: caseId, type: "INSURANCE" } } });
+    await expect(completeKycDocument({ userId: user.id, caseId, type: "INSURANCE", storageKey: `kyc/clean/${randomUUID()}`, checksum: "b".repeat(64), sizeBytes: 4, mimeType: "image/jpeg", scannedAt: new Date() })).rejects.toMatchObject({ code: "KYC_DOCUMENT_LOCKED" });
+    expect((await prisma.kycDocument.findUniqueOrThrow({ where: { id: before.id } })).storageKey).toBe(before.storageKey);
+  });
   it("rejects an administrator suspended after the initial request check", async () => {
     const { user, admin, caseId } = await fixture(); await submitKyc(user.id);
     await prisma.user.update({ where: { id: admin.id }, data: { status: "SUSPENDED" } });

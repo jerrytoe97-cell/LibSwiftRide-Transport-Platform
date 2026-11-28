@@ -1,11 +1,14 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { apiClient, money } from "@libswiftride/sdk";
 import { Map, Shell, Stat } from "@libswiftride/ui";
 import "@libswiftride/ui/styles.css";
+import { OperationalPanel, type OperationalSnapshot } from "./operational-panel.js";
 import { VehicleProvisioning } from "./vehicle-provisioning.js";
+import { CountyAdminPanel } from "./county-panel.js";
 
 type Overview = {
+  operational?: OperationalSnapshot;
   activeRides: number;
   availableDrivers: number;
   completedRides: number;
@@ -32,7 +35,7 @@ type OperationsReport = {
 type Promotion = { id: string; code: string; description: string; active: boolean; uses: number; maxUses: number | null; expiresAt: string };
 type Passenger = { id: string; firstName: string; lastName: string; phone: string; status: string; _count: { rides: number } };
 type Review = { id: string; score: number; comment: string | null; author: { firstName: string; lastName: string }; subject: { firstName: string; lastName: string } };
-type KycCase = { id: string; driver: { user: { firstName: string; lastName: string } }; submittedAt: string; documents: Array<{ id: string; type: string; mimeType: string; sizeBytes: number; scanStatus: string }> };
+type KycCase = { id: string; status: string; driver: { residentialAddress: string | null; dateOfBirth: string | null; licenseNumber: string; nationalIdRef: string; user: { firstName: string; lastName: string }; vehicle: { make: string; model: string; year: number; color: string; plateNumber: string; category: string } | null }; submittedAt: string; documents: Array<{ id: string; type: string; mimeType: string; sizeBytes: number; scanStatus: string }> };
 type Analytics = {
   rides: { total: number; completed: number; cancelled: number; uniquePassengers: number; activeDrivers: number; averageAcceptanceSec: number | null; averageTripSec: number | null };
   revenue: { discountsMinor: number; waitingFeesMinor: number; tollsMinor: number };
@@ -67,31 +70,46 @@ function App() {
   const [broadcastRole, setBroadcastRole] = useState("PASSENGER");
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    if (!apiClient.hasSession()) return;
+  const epoch = useRef(0);
+  const [loaded, setLoaded] = useState(false);
+  const [loading, setLoading] = useState(false);
+
+  async function refresh() {
+    const requestEpoch = ++epoch.current;
+    setLoaded(false); setError("");
+    if (!apiClient.hasSession()) { setLoading(false); return; }
+    setLoading(true);
     const to = new Date();
     const from = new Date(to.getTime() - 30 * 86_400_000);
-    Promise.all([
+    await Promise.all([
       apiClient.request<{ data: Overview }>("/admin/overview"),
       apiClient.request<{ data: PaymentSettings }>("/admin/settings/payments"),
       apiClient.request<{ data: OperationsReport }>(`/reports/operations?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`),
       apiClient.request<{ data: Promotion[] }>("/admin/promos"),
       apiClient.request<{ data: Passenger[] }>("/admin/passengers"),
       apiClient.request<{ data: Review[] }>("/admin/reviews?status=PENDING"),
-      apiClient.request<{ data: KycCase[] }>("/admin/kyc?status=SUBMITTED"),
+      apiClient.request<{ data: KycCase[] }>("/admin/kyc"),
       apiClient.request<{ data: Analytics }>(`/reports/analytics?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`),
       apiClient.request<{ data: AdvancedAnalytics }>(`/reports/advanced?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`),
       apiClient.request<{ data: CommissionSettings }>("/admin/settings/commission"),
       apiClient.request<{ data: FraudSignal[] }>("/admin/fraud-signals")
     ]).then(([overview, settings, operations, promoList, passengerList, reviewList, kycList, analyticsReport, advancedReport, commissionSettings, signals]) => {
-      setData(overview.data);
+      if (requestEpoch !== epoch.current || !apiClient.hasSession()) return;
+      setData(overview.data); setLoaded(true);
       setPaymentSettings(settings.data);
       setReport(operations.data);
       setPromotions(promoList.data);
       setPassengers(passengerList.data); setReviews(reviewList.data); setKycCases(kycList.data);
       setAnalytics(analyticsReport.data);
       setAdvanced(advancedReport.data); setCommission(commissionSettings.data); setFraudSignals(signals.data);
-    }).catch((requestError: Error) => setError(requestError.message));
+    }).catch((requestError: Error) => { if (requestEpoch === epoch.current) setError(requestError.message); })
+      .finally(() => { if (requestEpoch === epoch.current) setLoading(false); });
+  }
+
+  useEffect(() => {
+    const changed = () => { void refresh(); };
+    void refresh(); window.addEventListener("lsr-session-changed", changed);
+    return () => { ++epoch.current; window.removeEventListener("lsr-session-changed", changed); };
   }, []);
 
   async function patch(path: string, body: unknown) {
@@ -101,7 +119,14 @@ function App() {
 
   async function reviewKyc(id: string, decision: "APPROVED" | "REJECTED") {
     try {
-      await apiClient.request(`/admin/kyc/${id}/review`, { method: "POST", body: JSON.stringify({ decision, ...(decision === "REJECTED" ? { rejectionCode: "DOCUMENT_REVIEW_REQUIRED", rejectionNotes: "One or more fictional staging documents require correction." } : {}) }) });
+      let rejection: { rejectedDocumentTypes: string[]; rejectionNotes: string } | undefined;
+      if (decision === "REJECTED") {
+        const type = window.prompt("Enter the document type that must be replaced (for example INSURANCE):")?.trim().toUpperCase();
+        const reason = window.prompt("Explain clearly what must be corrected:")?.trim();
+        if (!type || !reason) return;
+        rejection = { rejectedDocumentTypes: [type], rejectionNotes: reason };
+      }
+      await apiClient.request(`/admin/kyc/${id}/review`, { method: "POST", body: JSON.stringify({ decision, ...rejection }) });
       window.location.reload();
     } catch (requestError) { setError((requestError as Error).message); }
   }
@@ -126,16 +151,19 @@ function App() {
     <Shell product="Admin" demoRole="ADMIN">
       <div className="toolbar">
         <div><span className="eyebrow">Live operations</span><h1>Monrovia at a glance.</h1></div>
-        <span>Safety · Payments · Access · Audit</span>
+        <button className="action secondary" disabled={loading} onClick={() => void refresh()}>Refresh dashboard</button>
       </div>
-      {error && <p className="notice error">{error}</p>}
+      {error && <p className="notice error" role="alert">{error}</p>}
+      {loading && <p className="notice" role="status">Loading operations…</p>}
+      {!loaded && !loading && !error && <p className="notice">Sign in to load operations.</p>}
+      {loaded && <>
       <div className="grid">
         <Stat label="Active rides" value={String(data.activeRides)} />
         <Stat label="Available drivers" value={String(data.availableDrivers)} />
-        <Stat label="Gross bookings" value={money(data.grossBookingsMinor)} />
+        <Stat label="Captured payments" value={money(data.grossBookingsMinor)} detail="All time · LRD · Recorded payment status" />
       </div>
       <section className="hero">
-        <Map label="Operations map" />
+        <div><Map label="Monrovia reference map" /><p>Geographic reference for reviewing the trip addresses below.</p></div>
         <div className="panel">
           <h2>Service analytics</h2>
           <table><tbody>
@@ -147,45 +175,8 @@ function App() {
           <p>Privileged changes write append-only audit records.</p>
         </div>
       </section>
-      <section className="panel">
-        <div className="toolbar"><div><span className="eyebrow">Ride command centre</span><h2>Live ride monitoring</h2></div><button className="action secondary">Open operations view</button></div>
-        <table><thead><tr><th>Ride</th><th>Route</th><th>Driver</th><th>Passenger</th><th>Status</th><th>Fare</th></tr></thead><tbody>
-          {[["LSR-1048","ELWA → Broad Street","Samuel Toe","Miatta Kamara","In progress","LRD 950"],["LSR-1049","Sinkor → SKD","Abraham Kromah","Fatu Sheriff","Driver arriving","LRD 1,180"],["LSR-1050","Duala → Mamba Point","James Kpadeh","Comfort Dolo","Assigned","LRD 820"]].map((row)=><tr key={row[0]}>{row.map((cell)=><td key={cell}>{cell}</td>)}</tr>)}
-        </tbody></table>
-      </section>
-      <section className="grid four">
-        <Stat label="Registered passengers" value={String(passengers.length || 25)} detail="Demo accounts" trend="+8% this month" />
-        <Stat label="Driver earnings" value={money(report?.driverEarningsMinor ?? 0)} detail="86% protected share" />
-        <Stat label="Platform revenue" value={money(report?.platformCommissionMinor ?? 0)} detail="14% commission" />
-        <Stat label="Open incidents" value={String(analytics?.safetyIncidents ?? 0)} detail="Safety queue" />
-      </section>
-      <section className="split">
-        <article className="panel"><span className="eyebrow">Payment verification</span><h2>Manual Mobile Money</h2>
-          <div className="mini-row"><span>MTN MoMo · MM-DEMO-1004</span><strong>Pending review</strong></div>
-          <div className="mini-row"><span>Orange Money · MM-DEMO-1007</span><strong>Confirmed</strong></div>
-          <div className="mini-row"><span>Cash · LSR-1048</span><strong>Driver confirmed</strong></div>
-          <button className="action secondary">Open payment queue</button>
-        </article>
-        <article className="panel"><span className="eyebrow">Approvals</span><h2>Financial operations</h2>
-          <div className="mini-row"><span>Refund requests</span><strong>3 awaiting review</strong></div>
-          <div className="mini-row"><span>Driver payouts</span><strong>7 ready</strong></div>
-          <div className="mini-row"><span>Payment exceptions</span><strong>1 flagged</strong></div>
-          <button className="action secondary">Review approvals</button>
-        </article>
-      </section>
-      <section className="split">
-        <article className="panel"><span className="eyebrow">Safety and support</span><h2>Priority cases</h2>
-          <div className="mini-row"><span>Safety check · LSR-1041</span><strong>Open</strong></div>
-          <div className="mini-row"><span>Lost item · LSR-1032</span><strong>Acknowledged</strong></div>
-          <div className="mini-row"><span>Fare complaint · LSR-1028</span><strong>Support review</strong></div>
-        </article>
-        <article className="panel"><span className="eyebrow">System status</span><h2>Configuration health</h2>
-          <div className="mini-row"><span>Payments</span><strong>Disabled · sandbox safe</strong></div>
-          <div className="mini-row"><span>Notifications</span><strong>Sandbox provider</strong></div>
-          <div className="mini-row"><span>Database / Redis</span><strong>Healthy</strong></div>
-          <div className="mini-row"><span>Demo mode</span><strong>Local only</strong></div>
-        </article>
-      </section>
+      <OperationalPanel snapshot={data.operational} />
+      <CountyAdminPanel />
       <section className="panel">
         <span className="eyebrow">30-day report</span>
         <h2>Ride and revenue performance</h2>
@@ -232,8 +223,10 @@ function App() {
         <p>Open every restricted document before deciding. Access links expire after two minutes and every view is audited.</p>
         {kycCases.map((kyc) => <article className="kyc-review-card" key={kyc.id}>
           <div className="toolbar"><strong>{kyc.driver.user.firstName} {kyc.driver.user.lastName}</strong><small>Submitted {new Date(kyc.submittedAt).toLocaleString("en-LR")}</small></div>
+          <p>Address: {kyc.driver.residentialAddress ?? "Missing"} · DOB: {kyc.driver.dateOfBirth ? new Date(kyc.driver.dateOfBirth).toLocaleDateString("en-LR") : "Missing"}<br />Licence: {kyc.driver.licenseNumber} · National ID: {kyc.driver.nationalIdRef}</p>
+          <p>Vehicle: {kyc.driver.vehicle ? `${kyc.driver.vehicle.year} ${kyc.driver.vehicle.color} ${kyc.driver.vehicle.make} ${kyc.driver.vehicle.model} · ${kyc.driver.vehicle.plateNumber} · ${kyc.driver.vehicle.category}` : "Missing"}</p>
           <div className="kyc-review-documents">{kyc.documents.map((document) => <div className="mini-row" key={document.id}><span>{document.type.replaceAll("_", " ")} · {Math.ceil(document.sizeBytes / 1024)} KB · {document.scanStatus}</span><button className="link-button" disabled={document.scanStatus !== "CLEAN"} onClick={() => openKycDocument(document.id)}>Open securely</button></div>)}</div>
-          <div><button className="action" onClick={() => reviewKyc(kyc.id, "APPROVED")}>Approve</button> <button className="link-button" onClick={() => reviewKyc(kyc.id, "REJECTED")}>Reject</button></div>
+          <div><button className="action" disabled={!kyc.driver.vehicle || kyc.documents.some((document) => document.scanStatus !== "CLEAN")} onClick={() => reviewKyc(kyc.id, "APPROVED")}>Approve</button> <button className="link-button" onClick={() => reviewKyc(kyc.id, "REJECTED")}>Request document resubmission</button></div>
         </article>)}
         {!kycCases.length && <p>No submitted driver cases.</p>}
         <VehicleProvisioning />
@@ -283,6 +276,7 @@ function App() {
         </table>
         {paymentSettings?.restartRequired && <p className="notice">Restart or redeploy the API after changing an environment value.</p>}
       </section>
+      </>}
     </Shell>
   );
 }

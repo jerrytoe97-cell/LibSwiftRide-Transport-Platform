@@ -13,9 +13,9 @@ export async function queueNotification(input: {
   title: string;
   body: string;
   data?: Prisma.InputJsonValue;
-}) {
+}, database: Pick<Prisma.TransactionClient, "notification"> = prisma) {
   const { data, ...notification } = input;
-  return prisma.notification.create({ data: { ...notification, ...(data ? { data } : {}) } });
+  return database.notification.create({ data: { ...notification, ...(data ? { data } : {}) } });
 }
 
 export async function markNotificationRead(userId: string, id: string) {

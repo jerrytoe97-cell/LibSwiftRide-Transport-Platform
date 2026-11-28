@@ -3,6 +3,8 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     environment: "node",
+    // Production builds emit .test.js files; execute each source test once.
+    include: ["src/**/*.test.ts"],
     // Files share the isolated PostgreSQL/Redis environment. Concurrency
     // acceptance cases still issue simultaneous operations inside each test.
     maxWorkers: 1,
@@ -12,7 +14,9 @@ export default defineConfig({
     env: {
       NODE_ENV: "test",
       PAYMENTS_ENABLED: "false",
+      PAYMENT_PROVIDER: "sandbox",
       NOTIFICATION_PROVIDER: "sandbox",
+      EMAIL_PROVIDER: "hooks",
       DEMO_MODE: "false",
       DATABASE_URL: process.env.TEST_DATABASE_URL ?? "postgresql://test:test@localhost:5432/libswiftride_test",
       REDIS_URL: process.env.TEST_REDIS_URL ?? "redis://localhost:6379",

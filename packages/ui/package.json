@@ -11,8 +11,8 @@
   },
   "dependencies": {
     "@libswiftride/sdk": "workspace:*",
-    "mapbox-gl": "^3.27.0",
-    "maplibre-gl": "^6.0.0"
+    "maplibre-gl": "^6.4.1",
+    "mapbox-gl": "^3.27.0"
   },
   "peerDependencies": {
     "react": "^19.1.0"
@@ -26,6 +26,6 @@
   "devDependencies": {
     "@types/react": "^19.1.8",
     "typescript": "^5.8.3",
-    "vitest": "^3.2.4"
+    "vitest": "^4.1.12"
   }
 }
