@@ -1,6 +1,12 @@
 # Production readiness — 28 November 2026
 
-Launch remains on hold. This update supplements the detailed 27 November report; previously passing suites were not unnecessarily repeated.
+Launch remains on hold. This update supplements the detailed 27 November report; previously passing local suites were not unnecessarily repeated. **Hosted CI run 100 passed both container and validation jobs for commit `c7ee23986e516ecd7be8135f089076e489309661`: https://github.com/jerrytoe97-cell/LibSwiftRide-Transport-Platform/actions/runs/46102773863 .** Validation included audit, Prisma guard/generation, migrations, lint, typecheck, full tests, isolated backup/restore validation and production builds. The subsequent runtime CI addition requires verification on its own commit.
+
+## Later runtime diagnosis and recovery
+
+The synthetic API eventually logged `API listening` on port 10000. All six probes then passed at 04:46:58 UTC: liveness/readiness 200, both protected account/county endpoints 401, metrics without credentials 401, OpenAPI 200, with nosniff headers, no x-powered-by header and no-store on protected API responses. The earlier resets occurred before port binding. An internal-only CPU profile showed module loading/compilation and garbage collection during initialization; Node was running, memory available and no OOM flag was recorded. Excessive local cold-start duration is still an operational performance concern; this evidence does not establish that every startup-performance issue is permanently resolved.
+
+A five-minute local synthetic stability/security check is running separately. CI now loads the final image and starts it with disposable PostgreSQL/Redis, production-mode validation and disabled providers, checks dependency-aware readiness, samples both health endpoints for 30 iterations and verifies unauthorized requests remain rejected. It uses the unchanged default migration/start command, with no production resource access. This closes the previous verification gap where CI proved image construction without executing API startup.
 
 ## Completed
 
@@ -15,7 +21,9 @@ Launch remains on hold. This update supplements the detailed 27 November report;
 
 GitHub run 99 passed the Linux image build, audit, migrations, lint, typecheck and full workspace tests. Its restore step failed because the runner's dump included `SET transaction_timeout = 0`, which PostgreSQL 16 cannot accept. CI's disposable PostgreSQL service is now aligned with the existing PostgreSQL 17 deployment/local verification target. No production database version or data was changed. The corrected workflow requires a new hosted run.
 
-The local resumed Linux image compiled successfully. A final image export and API smoke result are required before marking runtime verification complete. The smoke procedure targets only the synthetic restored database, binds HTTP to loopback, disables live payments and stops its owned API container afterwards.
+The local Linux image build, export and unpack completed with exit 0 at 03:32:41 UTC (manifest list `sha256:2e5273e9252362a36a610c47dc8be8d342bfd3b277b25a5335d8efe871723142`). **Runtime verification failed:** migration startup confirmed all 22 migrations up to date, but six HTTP probes failed with connection resets. A controlled restart and a separate attempt with Render's direct server command also failed their startup probe windows. No API startup success is claimed. The observed container state did not report OOM; the exact startup cause remains unresolved. Temporary runner corruption was repaired before executing these probes and was not treated as an application failure. Test containers use only the synthetic restored database, bind HTTP to loopback, disable live payments and are stopped after probes. No production health timeout or security control was changed.
+
+Evidence: `linux-image-final-20261128.log`, `linux-image-retry-20261127-exits.json`, `container-probe-20261127.json`, `container-smoke-20261127.json`, `runtime-reprobe-20261128.json` and captured runtime logs in the private parent directory. Docker connectivity recovery and image build success do not establish API runtime readiness. Further process/startup diagnosis is required before staging approval. The latest local report update records these results; hosted CI applies to the published code commit identified above.
 
 Hosted CI completion, real hosted portal journeys, actual provider delivery, physical devices, load testing, production backup validation and monitoring alert delivery remain release gates. Controlled browser fixtures do not prove hosted connectivity. No production deployment or merge occurred. Orange Money and Lonestar MTN live payments remain disabled.
 

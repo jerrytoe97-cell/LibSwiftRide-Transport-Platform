@@ -70,6 +70,23 @@ jobs:
 
   container:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: libswiftride_runtime_test
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U test -d libswiftride_runtime_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     permissions:
       contents: read
       packages: write
@@ -80,4 +97,38 @@ jobs:
         with:
           context: .
           push: false
+          load: true
           tags: libswiftride/api:${{ github.sha }}
+      - name: Verify isolated production-mode API runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Disposable CI data only. No hosted provider or production credentials.
+          cleanup() { docker logs api-runtime-check; docker stop --time 30 api-runtime-check; }
+          trap cleanup EXIT
+          docker run --detach --name api-runtime-check --network host \
+            --env NODE_ENV=production --env API_PORT=4000 \
+            --env DATABASE_URL=postgresql://test:test@127.0.0.1:5432/libswiftride_runtime_test \
+            --env REDIS_URL=redis://127.0.0.1:6379/8 \
+            --env CORS_ORIGINS=https://runtime.invalid \
+            --env JWT_ACCESS_SECRET=ci-runtime-access-identity-0000000000000000 \
+            --env JWT_REFRESH_SECRET=ci-runtime-refresh-identity-000000000000000 \
+            --env MFA_ENCRYPTION_KEY=ci-runtime-mfa-encryption-000000000000000000 \
+            --env PAYMENT_WEBHOOK_SECRET=ci-runtime-webhook-0000000000000000 \
+            --env METRICS_TOKEN=ci-runtime-metrics-0000000000000000 \
+            --env PAYMENTS_ENABLED=false --env PAYMENT_PROVIDER=sandbox \
+            --env NOTIFICATION_PROVIDER=sandbox --env EMAIL_PROVIDER=hooks \
+            --env DEMO_MODE=false --env KYC_STORAGE_PROVIDER=disabled \
+            --env ROUTING_PROVIDER=osrm --env ROUTING_API_URL=https://routing.runtime.invalid \
+            libswiftride/api:${{ github.sha }}
+          curl --fail --silent --show-error --retry 60 --retry-all-errors --retry-delay 2 \
+            --connect-timeout 2 --max-time 4 http://127.0.0.1:4000/health/ready | \
+            jq -e '.status == "ready" and .dependencies.postgres == "ok" and .dependencies.redis == "ok"'
+          for attempt in {1..30}; do
+            curl --fail --silent http://127.0.0.1:4000/health/live | jq -e '.status == "ok"'
+            curl --fail --silent http://127.0.0.1:4000/health/ready | jq -e '.status == "ready"'
+            sleep 1
+          done
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:4000/api/v1/users/me)" = 401
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:4000/api/v1/county-travel/counties)" = 401
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:4000/metrics)" = 401
