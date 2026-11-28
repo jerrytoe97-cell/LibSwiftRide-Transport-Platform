@@ -70,6 +70,7 @@ jobs:
 
   container:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:17-alpine
@@ -124,7 +125,8 @@ jobs:
           curl --fail --silent --show-error --retry 60 --retry-all-errors --retry-delay 2 \
             --connect-timeout 2 --max-time 4 http://127.0.0.1:4000/health/ready | \
             jq -e '.status == "ready" and .dependencies.postgres == "ok" and .dependencies.redis == "ok"'
-          for attempt in {1..30}; do
+          # Five-minute post-startup baseline; both dependencies must stay ready.
+          for attempt in {1..300}; do
             curl --fail --silent http://127.0.0.1:4000/health/live | jq -e '.status == "ok"'
             curl --fail --silent http://127.0.0.1:4000/health/ready | jq -e '.status == "ready"'
             sleep 1
