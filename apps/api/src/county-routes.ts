@@ -6,6 +6,7 @@ import { prisma } from "./lib.js";
 import { eligibleDriverWhere } from "./services/driver-eligibility.js";
 import { countyRoute as route, countyId as id, countyRetryKey as retryKey } from "./county-http.js";
 import { registerCountyAdminRoutes } from "./county-admin-routes.js";
+import { startCountyTracking, updateCountyTracking, stopCountyTracking, readCountyTracking } from "./services/county-tracking.js";
 import { countyReceiptPublicSelect, countyReceiptView } from "./services/county-cash.js";
 import { counties, countyName, countySeats } from "./services/county-policy.js";
 import { bookCountySeats, countyBookingInclude, countyBookingView as bookingView, countySeatQuote, countyTripInclude, countyTripView, createCountyTrip, editCountyTrip, changeCountyBooking, transitionCountyTrip, verifyCountyVehicleCapacity } from "./services/county-travel.js";
@@ -55,3 +56,10 @@ countyTravelApi.get("/driver/profile", authenticate, authorize("DRIVER"), route(
   res.json({ data: { canPublish: eligible === 1, vehicle: driver?.vehicle ?? null } });
 }));
 registerCountyAdminRoutes(countyTravelApi);
+countyTravelApi.get("/trips/:id/tracking", authenticate, authorize("PASSENGER", "DRIVER", "ADMIN"), route(async (req, res) => res.json({ data: await readCountyTracking(req.user!.sub, id(req.params.id)) })));
+countyTravelApi.post("/trips/:id/tracking/session", authenticate, authorize("DRIVER"), route(async (req, res) => res.json({ data: await startCountyTracking(req.user!.sub, id(req.params.id)) })));
+countyTravelApi.put("/trips/:id/tracking", authenticate, authorize("DRIVER"), route(async (req, res) => res.json({ data: await updateCountyTracking(req.user!.sub, id(req.params.id), req.body) })));
+countyTravelApi.delete("/trips/:id/tracking/session", authenticate, authorize("DRIVER"), route(async (req, res) => {
+  const { sessionId } = z.object({ sessionId: z.uuid() }).strict().parse(req.body);
+  res.json({ data: await stopCountyTracking(req.user!.sub, id(req.params.id), sessionId) });
+}));

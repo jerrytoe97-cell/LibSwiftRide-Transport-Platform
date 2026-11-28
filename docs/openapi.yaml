@@ -39,6 +39,73 @@ components:
             message: { type: string }
             details: {}
 paths:
+  /county-travel/trips/{id}/tracking:
+    get:
+      security: [{ bearerAuth: [] }]
+      summary: View optional latest county GPS
+      description: Only the owning driver, approved passengers and active administrators may view. Coordinates are returned only for a departed trip with an eligible driver and a fix less than 45 seconds old. No session ID or location history is returned. Responses are not cached.
+      parameters: [{ $ref: '#/components/parameters/ResourceId' }]
+      responses:
+        '200': { description: Data containing status live or unavailable and latest location or null }
+        '401': { description: Authentication required }
+        '403': { description: Not an authorized trip participant or administrator }
+        '429': { description: County rate limit exceeded }
+    put:
+      security: [{ bearerAuth: [] }]
+      summary: Share a fresh county GPS fix
+      description: Eligible trip owner only, after departure. Session must match; timestamps must increase. Fixes may be up to 30 seconds old or 5 seconds ahead. Latest location and session expire after 120 seconds. Sharing never changes booking, fare or trip eligibility.
+      parameters: [{ $ref: '#/components/parameters/ResourceId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [sessionId, latitude, longitude, accuracy, capturedAt]
+              properties:
+                sessionId: { type: string, format: uuid }
+                latitude: { type: number, minimum: -90, maximum: 90 }
+                longitude: { type: number, minimum: -180, maximum: 180 }
+                accuracy: { type: number, minimum: 0, maximum: 500, description: Accuracy radius in metres }
+                capturedAt: { type: integer, minimum: 1, description: UTC Unix timestamp in milliseconds }
+      responses:
+        '200': { description: Position shared }
+        '401': { description: Authentication required }
+        '403': { description: Not the trip driver }
+        '409': { description: Trip or eligibility unavailable, session expired or timestamp out of order }
+        '422': { description: Invalid or stale GPS reading }
+        '429': { description: County rate limit exceeded }
+  /county-travel/trips/{id}/tracking/session:
+    post:
+      security: [{ bearerAuth: [] }]
+      summary: Explicitly start optional county GPS sharing
+      description: Eligible owning driver on a departed trip only. Replaces any old sharing session and clears the old fix. Returns data.sessionId. No GPS requirement is added to county booking or completion.
+      parameters: [{ $ref: '#/components/parameters/ResourceId' }]
+      responses:
+        '200': { description: Sharing session created }
+        '401': { description: Authentication required }
+        '403': { description: Not the trip driver }
+        '409': { description: Trip or driver is not eligible for tracking }
+    delete:
+      security: [{ bearerAuth: [] }]
+      summary: Stop optional county GPS sharing
+      description: Trip owner only. Deletes only the matching session, rejecting subsequent queued updates; an old tab cannot delete a replacement session. Stopping remains allowed after completion or compliance revocation.
+      parameters: [{ $ref: '#/components/parameters/ResourceId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [sessionId]
+              properties:
+                sessionId: { type: string, format: uuid }
+      responses:
+        '200': { description: Matching sharing session stopped, or already absent }
+        '401': { description: Authentication required }
+        '403': { description: Not the trip driver }
   /admin/drivers/{id}/vehicle:
     post:
       security: [{ bearerAuth: [] }]
