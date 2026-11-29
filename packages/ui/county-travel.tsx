@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiRequestError, apiClient, clearCountyIntent, countyBookingLabel, countyFareInput, countyIntent, countyPickupInput, countyPickupUtc, countyTime, money, readCountyIntent, type CountyBooking, type CountyDriverProfile, type CountyIntent, type CountyPage, type CountyQuote, type CountyTrip } from "@libswiftride/sdk";
 import "./county-travel.css";
+import { CountyDriverGps, CountyGpsViewer } from "./county-gps.js";
 
 export function useCountyTravelRoute() {
   const [county, setCounty] = useState(() => window.location.hash === "#county-travel");
@@ -172,7 +173,7 @@ function PassengerBooking({ booking, online, onChanged }: { booking: CountyBooki
     try { await countyRequest(`/county-travel/bookings/${booking.id}/cancel`, { method: "POST" }); setMessage("Booking cancelled. Seats released and driver notified."); await onChanged(); }
     catch (err) { setMessage(errorMessage(err)); } finally { setBusy(false); }
   }
-  return <article className="panel county-card"><TripDetails trip={booking.trip} /><p className="county-status"><strong>{countyBookingLabel(booking.status)}</strong></p><p>{booking.seats} seat(s) · Total {money(booking.totalMinor, booking.currency)} · Cash</p>{booking.status === "PENDING" && <p>Seats reserved, awaiting the driver&apos;s decision.</p>}
+  return <article className="panel county-card"><TripDetails trip={booking.trip} />{booking.status === "APPROVED" && booking.trip.status === "DEPARTED" && <CountyGpsViewer tripId={booking.trip.id} />}<p className="county-status"><strong>{countyBookingLabel(booking.status)}</strong></p><p>{booking.seats} seat(s) · Total {money(booking.totalMinor, booking.currency)} · Cash</p>{booking.status === "PENDING" && <p>Seats reserved, awaiting the driver&apos;s decision.</p>}
     <p>Pickup arrangements: {booking.pickupConfirmedAt ? `Confirmed ${countyTime(booking.pickupConfirmedAt)}` : "Awaiting driver confirmation"}</p><CountyReceipt booking={booking} />
     {booking.trip.status === "SCHEDULED" && ["PENDING", "APPROVED"].includes(booking.status) && <button type="button" disabled={busy || !online} onClick={() => void cancel()}>{busy ? "Cancelling…" : "Cancel county booking"}</button>}{message && <p role="status">{message}</p>}</article>;
 }
@@ -226,7 +227,7 @@ function DriverTrip({ trip, online, onChanged }: { trip: CountyTrip; online: boo
     e.preventDefault();
     try { void mutate(`/county-travel/trips/${trip.id}`, "PATCH", { pickupPoint: pickup, pickupAt: countyPickupUtc(time), seatCapacity: capacity }); } catch (err) { setMessage(errorMessage(err)); }
   }
-  return <article className="panel county-card"><TripDetails trip={trip} /><p><strong>{trip.reservedSeats} seats reserved</strong> (pending and approved requests)</p>
+  return <article className="panel county-card"><TripDetails trip={trip} />{trip.status === "DEPARTED" && <><CountyDriverGps tripId={trip.id} /><CountyGpsViewer tripId={trip.id} /></>}<p><strong>{trip.reservedSeats} seats reserved</strong> (pending and approved requests)</p>
     {trip.status === "SCHEDULED" && <><form className="county-form" onSubmit={update}><h4>Update pickup and seats</h4><label>Pickup point<input required minLength={3} maxLength={200} value={pickup} disabled={busy} onChange={(e) => setPickup(e.target.value)} /></label><label>Pickup time · Monrovia<input type="datetime-local" required value={time} disabled={busy} onChange={(e) => setTime(e.target.value)} /></label><label>Passenger seat capacity<input type="number" required min={Math.max(1, trip.reservedSeats)} max={trip.vehicle.verifiedPassengerSeats ?? 60} value={capacity} disabled={busy} onChange={(e) => setCapacity(Number(e.target.value))} /></label><button type="submit" disabled={busy || !online}>Save pickup / capacity</button></form>
       <div className="county-actions"><button type="button" disabled={busy || !online} onClick={() => void mutate(`/county-travel/trips/${trip.id}/transitions`, "POST", { status: "DEPARTED" })}>Mark departed</button><button type="button" disabled={busy || !online} onClick={() => setCancelPrompt(true)}>Cancel trip</button></div><p className="county-hint">Departure closes requests and rejects any requests still pending. Approve your passengers first.</p>
       {cancelPrompt && <div className="county-warning"><p>Cancel this trip and release every passenger reservation?</p><button type="button" disabled={busy || !online} onClick={() => void mutate(`/county-travel/trips/${trip.id}/transitions`, "POST", { status: "CANCELLED" })}>Confirm trip cancellation</button><button type="button" onClick={() => setCancelPrompt(false)}>Keep trip</button></div>}</>}
