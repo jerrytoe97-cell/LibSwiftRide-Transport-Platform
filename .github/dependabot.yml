@@ -3,7 +3,14 @@ updates:
   - package-ecosystem: npm
     directory: /
     schedule: { interval: weekly }
+    ignore:
+      - dependency-name: "prisma"
+        update-types: [version-update:semver-major]
+      - dependency-name: "@prisma/client"
+        update-types: [version-update:semver-major]
     groups:
+      prisma-toolchain:
+        patterns: ["prisma", "@prisma/client"]
       production-dependencies: { dependency-type: production }
       development-dependencies: { dependency-type: development }
   - package-ecosystem: docker

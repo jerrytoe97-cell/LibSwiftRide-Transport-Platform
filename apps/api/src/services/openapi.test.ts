@@ -15,6 +15,11 @@ describe("OpenAPI contract", () => {
     const implemented = new Set([...routesSource.matchAll(/api\.(get|post|put|patch|delete)\("([^"]+)"/g)].map((match) =>
       `${match[1]!.toUpperCase()} ${match[2]!.replace(/:([A-Za-z0-9_]+)/g, "{$1}")}`
     ));
+    expect(routesSource).toContain('api.use("/county-travel", countyTravelApi)');
+    const countySource = readFileSync(new URL("../county-routes.ts", import.meta.url), "utf8");
+    for (const match of countySource.matchAll(/countyTravelApi\.(get|post|put|patch|delete)\("([^"]+)"/g)) {
+      implemented.add(`${match[1]!.toUpperCase()} /county-travel${match[2]!.replace(/:([A-Za-z0-9_]+)/g, "{$1}")}`);
+    }
     const documented: string[] = [];
     let currentPath = "";
     for (const line of loadOpenApiYaml().split("\n")) {

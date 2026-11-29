@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type FormEvent, type ReactNode } from "react";
 import { apiClient, registerWebPushDevice } from "@libswiftride/sdk";
-import "mapbox-gl/dist/mapbox-gl.css";
 import "maplibre-gl/dist/maplibre-gl.css";
+import "mapbox-gl/dist/mapbox-gl.css";
 import type { ThemeMode } from "./theme/index.js";
+import { resolveMapProvider } from "./map-provider.js";
 import "./styles.css";
 
 type DemoRole = "PASSENGER" | "DRIVER" | "ADMIN" | "DISPATCHER" | "FLEET_MANAGER" | "BUSINESS_MANAGER";
@@ -22,10 +23,25 @@ type MfaStatus = { required: boolean; enabled: boolean; recoveryCodesRemaining: 
 const environment = (import.meta as ImportMeta & { env?: Record<string, string> }).env;
 const demoEnabled = environment?.VITE_DEMO_MODE === "true";
 const pushConfigured = Boolean(environment?.VITE_WEB_PUSH_PUBLIC_KEY?.trim());
-const apiUrl = environment?.VITE_API_URL ?? "http://localhost:4000/api/v1";
-const requestedMapProvider = environment?.VITE_MAP_PROVIDER?.trim().toLowerCase() || "preview";
-const configuredMapboxToken = environment?.VITE_MAPBOX_ACCESS_TOKEN?.trim();
-const mapboxAccessToken = requestedMapProvider === "mapbox" && configuredMapboxToken?.startsWith("pk.") ? configuredMapboxToken : undefined;
+const apiUrl = environment?.VITE_API_URL ?? environment?.VITE_API_BASE_URL ?? "http://localhost:4000/api/v1";
+const { googleMapsBrowserKey, mapboxAccessToken } = resolveMapProvider(environment?.VITE_MAP_PROVIDER, environment?.VITE_GOOGLE_MAPS_BROWSER_API_KEY, environment?.VITE_MAPBOX_ACCESS_TOKEN);
+let googleMapsPromise: Promise<any> | undefined;
+export function loadGoogleMaps() {
+  if (!googleMapsBrowserKey) return Promise.reject(new Error("Google Maps is not configured"));
+  if (googleMapsPromise) return googleMapsPromise;
+  googleMapsPromise = new Promise((resolve, reject) => {
+    const callback = `libSwiftRideGoogleMaps${Date.now()}`;
+    const previousAuthFailure = (window as any).gm_authFailure;
+    const finish = (error?: Error) => { window.clearTimeout(timeout); delete (window as any)[callback]; (window as any).gm_authFailure = previousAuthFailure; if (error) { googleMapsPromise = undefined; reject(error); } else resolve((window as any).google.maps); };
+    const timeout = window.setTimeout(() => finish(new Error("Google Maps timed out. Showing the map preview instead.")), 12_000);
+    (window as any)[callback] = () => finish();
+    (window as any).gm_authFailure = () => finish(new Error("Google Maps could not authenticate this browser domain. Showing the map preview instead."));
+    const script = document.createElement("script");
+    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(googleMapsBrowserKey)}&libraries=places&v=weekly&callback=${callback}`;
+    script.async = true; script.onerror = () => finish(new Error("Google Maps failed to load. Showing the map preview instead.")); document.head.appendChild(script);
+  });
+  return googleMapsPromise;
+}
 const brandLogoUrl = new URL("./assets/libswiftride-logo.png", import.meta.url).href;
 
 function initialNetworkOnline() {
@@ -117,7 +133,7 @@ const portals = [
   ["Business", portalUrls.business],
 ] as const;
 
-export function Shell({ product, demoRole, children }: { product: string; demoRole?: DemoRole; children: ReactNode }) {
+export function Shell({ product, demoRole, children, embedded = false }: { product: string; demoRole?: DemoRole; children: ReactNode; embedded?: boolean }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [loginState, setLoginState] = useState<"idle" | "loading" | "error">("idle");
   const [hasSession, setHasSession] = useState(() => apiClient.hasSession());
@@ -179,16 +195,16 @@ export function Shell({ product, demoRole, children }: { product: string; demoRo
   }
 
   return <div className="shell">
-    <a className="skip-link" href="#main-content">Skip to main content</a>
+    {!embedded && <a className="skip-link" href="#main-content">Skip to main content</a>}
     {demoEnabled && <div className="demo-banner" role="status"><span>◆</span> Demo Environment <small>Fictional data · sandbox services · payments disabled</small></div>}
     <NetworkNotice />
     <header className="app-header">
-      <a className="brand" href={portalUrls.web} aria-label="LibSwiftRide home"><img className="brand-logo" src={brandLogoUrl} alt="" />LibSwift<span>Ride</span></a>
+      {!embedded && <a className="brand" href={portalUrls.web} aria-label="LibSwiftRide home"><img className="brand-logo" src={brandLogoUrl} alt="" />LibSwift<span>Ride</span></a>}
       <span className="product">{product}</span>
-      <button className="mobile-menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>Menu</button>
-      <nav className={menuOpen ? "portal-nav open" : "portal-nav"} aria-label="Platform applications">
+      {!embedded && <button className="mobile-menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>Menu</button>}
+      {!embedded && <nav className={menuOpen ? "portal-nav open" : "portal-nav"} aria-label="Platform applications">
         {portals.map(([label, href]) => <a key={label} href={href} className={label === product || (label === "Dispatch" && product === "Dispatcher") ? "active" : ""}>{label}</a>)}
-      </nav>
+      </nav>}
       <div className="header-actions">
         <ThemeToggle />
         <button className="icon-button" aria-label="Notifications">●<span className="notification-dot" /></button>
@@ -196,7 +212,7 @@ export function Shell({ product, demoRole, children }: { product: string; demoRo
         {demoEnabled && demoRole && !hasSession
           ? <button className="demo-login" disabled={loginState === "loading"} onClick={demoLogin}>{loginState === "loading" ? "Signing in…" : `Enter ${product} demo`}</button>
           : hasSession
-            ? <button className="profile-chip" type="button" aria-expanded={accountOpen} onClick={() => setAccountOpen(!accountOpen)}><span>{profile?.firstName?.slice(0, 1) ?? product.slice(0, 1)}</span>{profile ? profile.firstName : "Account"}</button>
+            ? <button className="profile-chip" type="button" aria-label="Account" aria-expanded={accountOpen} onClick={() => setAccountOpen(!accountOpen)}><span>{profile?.firstName?.slice(0, 1) ?? product.slice(0, 1)}</span>{profile ? profile.firstName : "Account"}</button>
             : null}
       </div>
     </header>
@@ -214,7 +230,7 @@ export function Shell({ product, demoRole, children }: { product: string; demoRo
         onSessions={(next) => setSessions(next)}
         onError={setAccountError} />}
     </main>
-    <footer className="app-footer"><div><a className="brand inverse" href={portalUrls.web}><img className="brand-logo" src={brandLogoUrl} alt="LibSwiftRide official logo" loading="lazy" />LibSwift<span>Ride</span></a><p>Safe, dependable mobility built for Liberia.</p></div><div><strong>Explore</strong>{portals.slice(1).map(([label, href]) => <a key={label} href={href}>{label}</a>)}</div><div><strong>Local demo</strong><span>Payments disabled</span><span>Sandbox notifications</span><span>Monrovia, Liberia</span></div></footer>
+    {!embedded && <footer className="app-footer"><div><a className="brand inverse" href={portalUrls.web}><img className="brand-logo" src={brandLogoUrl} alt="LibSwiftRide official logo" loading="lazy" />LibSwift<span>Ride</span></a><p>Safe, dependable mobility built for Liberia.</p></div><div><strong>Explore</strong>{portals.slice(1).map(([label, href]) => <a key={label} href={href}>{label}</a>)}</div><div><strong>Service information</strong><a href={portalUrls.web}>Public website and support</a><span>Travel times: Africa/Monrovia</span><span>Monrovia, Liberia</span></div></footer>}
   </div>;
 }
 
@@ -497,25 +513,36 @@ export function Map({ latitude = 6.3156, longitude = -10.8074, label = "Monrovia
   const container = useRef<HTMLDivElement | null>(null);
   const map = useRef<MapController | null>(null);
   const markers = useRef<MapMarker[]>([]);
+  const activeProvider = useRef<"google" | "mapbox" | "preview">("preview");
   const [mapReady, setMapReady] = useState(false);
+  const [mapError, setMapError] = useState("");
 
   useEffect(() => {
     if (!container.current || map.current) return;
     let disposed = false;
     const initialize = async () => {
-      if (mapboxAccessToken) {
+      if (googleMapsBrowserKey) try {
+          const googleMaps = await loadGoogleMaps();
+          if (disposed || !container.current) return;
+          const instance = new googleMaps.Map(container.current, { center: { lat: latitude, lng: longitude }, zoom: 13, mapTypeControl: false, streetViewControl: false });
+          map.current = instance as unknown as MapController; activeProvider.current = "google";
+        } catch (error) { setMapError((error as Error).message); }
+      if (!map.current && mapboxAccessToken) {
         const { default: mapboxgl } = await import("mapbox-gl");
         if (disposed || !container.current) return;
         const instance = new mapboxgl.Map({ accessToken: mapboxAccessToken, container: container.current, style: "mapbox://styles/mapbox/streets-v12", center: [longitude, latitude], zoom: 13 });
         instance.addControl(new mapboxgl.NavigationControl({ showCompass: true }), "top-right");
         map.current = instance as unknown as MapController;
-      } else {
+        activeProvider.current = "mapbox";
+      }
+      if (!map.current) {
         const maplibreModule = await import("maplibre-gl");
         const maplibregl = "Map" in maplibreModule ? maplibreModule : (maplibreModule as unknown as { default: typeof maplibreModule }).default;
         if (disposed || !container.current) return;
         const instance = new maplibregl.Map({ container: container.current, style: "https://demotiles.maplibre.org/style.json", center: [longitude, latitude], zoom: 13 });
         instance.addControl(new maplibregl.NavigationControl({ showCompass: true }), "top-right");
         map.current = instance as unknown as MapController;
+        activeProvider.current = "preview";
       }
       setMapReady(true);
     };
@@ -524,7 +551,9 @@ export function Map({ latitude = 6.3156, longitude = -10.8074, label = "Monrovia
       disposed = true;
       markers.current.forEach((current) => current.remove());
       markers.current = [];
-      map.current?.remove();
+      if (activeProvider.current === "google") {
+        if (container.current) container.current.replaceChildren();
+      } else map.current?.remove();
       map.current = null;
     };
   }, []);
@@ -542,7 +571,23 @@ export function Map({ latitude = 6.3156, longitude = -10.8074, label = "Monrovia
     const render = async () => {
       if (cancelled) return;
       markers.current.forEach((current) => current.remove());
-      if (mapboxAccessToken) {
+      if (activeProvider.current === "google") {
+        const googleMaps = await loadGoogleMaps();
+        const googleMap = currentMap as any;
+        markers.current = points.map((point) => {
+          const marker = new googleMaps.Marker({ map: googleMap, position: { lat: point.latitude, lng: point.longitude }, title: point.label, icon: { path: googleMaps.SymbolPath.CIRCLE, fillColor: point.color, fillOpacity: 1, strokeColor: "#ffffff", strokeWeight: 2, scale: 8 } });
+          return { remove: () => marker.setMap(null) };
+        });
+        const previousRoute = (googleMap as any).__libSwiftRideRoute;
+        if (previousRoute) previousRoute.setMap(null);
+        if (pickup && destination && route.length >= 2) {
+          (googleMap as any).__libSwiftRideRoute = new googleMaps.Polyline({ map: googleMap, path: route.map(([lng, lat]) => ({ lat, lng })), strokeColor: "#0c2454", strokeOpacity: 0.82, strokeWeight: 5 });
+        }
+        if (points.length > 1) {
+          const bounds = new googleMaps.LatLngBounds(); points.forEach((point) => bounds.extend({ lat: point.latitude, lng: point.longitude })); googleMap.fitBounds(bounds, 70);
+        } else googleMap.panTo({ lat: latitude, lng: longitude });
+        return;
+      } else if (activeProvider.current === "mapbox") {
         const { default: mapboxgl } = await import("mapbox-gl");
         markers.current = points.map((point) => {
           const marker = new mapboxgl.Marker({ color: point.color }).setLngLat([point.longitude, point.latitude]);
@@ -590,7 +635,9 @@ export function Map({ latitude = 6.3156, longitude = -10.8074, label = "Monrovia
   }, [mapReady, latitude, longitude, pickup?.latitude, pickup?.longitude, destination?.latitude, destination?.longitude, drivers, route]);
 
   return <div className="map-frame" aria-label={label}>
-    <div className="mapbox-map" ref={container} />
-    <div className="map-overlay"><span className="live-dot" /> {label}<small>{mapboxAccessToken ? "Mapbox" : "OpenStreetMap preview"}</small></div>
+    <div className="app-map" ref={container} />
+    <div className="map-overlay"><span className="live-dot" /> {label}<small>{activeProvider.current === "google" ? "Google Maps" : activeProvider.current === "mapbox" ? "Mapbox" : "OpenStreetMap preview"}</small>{mapError && <small role="status">{mapError}</small>}</div>
   </div>;
 }
+export { CountyTravel, TravelServiceNav, useCountyTravelRoute } from "./county-travel.js";
+export { CountyGpsViewer } from "./county-gps.js";

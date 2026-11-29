@@ -4,6 +4,8 @@ WORKDIR /app
 COPY package.json pnpm-workspace.yaml turbo.json tsconfig.base.json ./
 COPY apps/api/package.json apps/api/package.json
 COPY packages/ui/package.json packages/ui/package.json
+COPY packages/sdk/package.json packages/sdk/package.json
+COPY infra/verify-prisma-versions.mjs infra/verify-prisma-versions.mjs
 
 FROM base AS dependencies
 COPY pnpm-lock.yaml ./

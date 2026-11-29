@@ -36,9 +36,14 @@ export async function provisionVehicle(driverId: string, actorId: string, raw: u
       if ((existing.driverId && existing.driverId !== driverId) || (input.vehicleId && existing.fleetId !== fleetId)) throw new SecurityOperationError(409, "VEHICLE_ASSIGNED", "Vehicle belongs to another driver or fleet");
     }
     if (driver.vehicle && existing?.id !== driver.vehicle.id) throw new SecurityOperationError(409, "VEHICLE_ASSIGNED", "Review the currently assigned vehicle before replacing it");
+    const physicalDetailsChanged = existing !== null && (["make", "model", "year", "color", "plateNumber"] as const).some((field) => existing![field] !== input[field]);
+    if (existing && physicalDetailsChanged
+      && await tx.countyTrip.count({ where: { vehicleId: existing.id, status: { in: ["SCHEDULED", "DEPARTED"] } } })) {
+      throw new SecurityOperationError(409, "COUNTY_TRIPS_ACTIVE", "Cancel or complete active county trips before changing their vehicle details");
+    }
     const { vehicleId: _id, evidenceReference, fleetId: _fleet, ...details } = input;
     if ([input.insuranceExpiresAt, input.inspectionExpiresAt, input.registrationExpiresAt].some((date) => date <= new Date())) throw new SecurityOperationError(409, "VEHICLE_DOCUMENT_EXPIRED", "A document expired while the assignment was being reviewed");
-    const data = { ...details, driverId, fleetId, active: true, complianceVerifiedAt: new Date(), complianceVerifiedById: actorId };
+    const data = { ...details, driverId, fleetId, active: true, complianceVerifiedAt: new Date(), complianceVerifiedById: actorId, ...(physicalDetailsChanged ? { verifiedPassengerSeats: null, passengerCapacityVerifiedAt: null } : {}) };
     const vehicle = existing ? await tx.vehicle.update({ where: { id: existing.id }, data }) : await tx.vehicle.create({ data });
     await tx.driver.update({ where: { id: driverId }, data: { fleetId, status: "OFFLINE" } });
     for (const [type, expiresAt] of [["INSURANCE", input.insuranceExpiresAt], ["INSPECTION", input.inspectionExpiresAt], ["VEHICLE_REGISTRATION", input.registrationExpiresAt]] as const) await tx.kycDocument.update({ where: { kycCaseId_type: { kycCaseId: driver.kycCase.id, type } }, data: { expiresAt } });

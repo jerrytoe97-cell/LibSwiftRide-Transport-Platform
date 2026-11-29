@@ -1,6 +1,6 @@
 import React, { useEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { ThemeToggle } from "@libswiftride/ui";
+import { CountyTravel, Shell, ThemeToggle } from "@libswiftride/ui";
 import "@libswiftride/ui/theme.css";
 import "./styles.css";
 
@@ -8,6 +8,7 @@ type Route = { path: string; label: string };
 const routes: Route[] = [
   { path: "/", label: "Home" },
   { path: "/services", label: "Services" },
+  { path: "/county-travel", label: "County Travel" },
   { path: "/safety", label: "Safety" },
   { path: "/business", label: "Business" },
   { path: "/drive", label: "Drive" },
@@ -16,7 +17,7 @@ const routes: Route[] = [
 ];
 
 const allRoutes = new Set([
-  "/", "/about", "/services", "/safety", "/business", "/drive", "/leadership",
+  "/", "/county-travel", "/about", "/services", "/safety", "/business", "/drive", "/leadership",
   "/leadership/jerry-toe", "/leadership/matthew-gaye",
   "/leadership/jerry-g-toe", "/leadership/matthew-p-gaye-jr", "/contact", "/faq",
   "/privacy", "/terms", "/driver-terms", "/investors",
@@ -26,6 +27,7 @@ const publicEnvironment = (import.meta as ImportMeta & { env?: Record<string, st
 const passengerAppUrl = publicEnvironment?.VITE_PASSENGER_APP_URL || "/contact?intent=book";
 const driverAppUrl = publicEnvironment?.VITE_DRIVER_APP_URL || "/contact?intent=driver";
 const businessAppUrl = publicEnvironment?.VITE_BUSINESS_APP_URL || "/contact?intent=business";
+const companyEmail = publicEnvironment?.VITE_COMPANY_EMAIL?.trim();
 const companyPhone = publicEnvironment?.VITE_COMPANY_PHONE?.trim() || "0779614995";
 
 const services = [
@@ -40,7 +42,7 @@ const services = [
 const safetyFeatures = [
   ["Verified", "Driver verification", "Identity, licence and onboarding checks are reviewed before drivers can serve passengers."],
   ["Live", "Trip monitoring", "GPS-backed status updates help passengers and operations teams follow active journeys."],
-  ["24/7", "Emergency support", "SOS escalation, trip sharing and emergency contacts are built into the ride experience."],
+  ["SOS", "Safety escalation", "SOS escalation, trip sharing and emergency contacts are built into the ride experience."],
   ["Checked", "Vehicle inspection", "Registration, insurance, inspection and expiry controls support roadworthy vehicles."],
   ["Secure", "Account protection", "Strong authentication, protected sessions and role-based access safeguard platform accounts."],
   ["Rated", "Ratings and feedback", "Two-way ratings and moderation help reinforce respectful, dependable service."],
@@ -49,7 +51,7 @@ const safetyFeatures = [
 const faqs = [
   ["How do I book a ride?", "Open the LibSwiftRide passenger app, enter your pickup and destination, review your fare estimate and choose your ride and payment option."],
   ["How is pricing calculated?", "Fares are calculated from the base fare, estimated distance and time. Any waiting fees, tolls, dynamic pricing or discounts are shown in the fare breakdown."],
-  ["Which payment methods can I use?", "LibSwiftRide is designed to support cash, Orange Money, MTN Mobile Money, wallet payments and cards as each certified provider becomes available."],
+  ["Which payment methods can I use?", "Current booking uses cash on arrival. County Travel shows the fare per seat and total before you request seats. Electronic payments are not available."],
   ["How do I apply to drive?", "Start on the Drive page, submit your profile and required documents, add an eligible vehicle and complete the verification process."],
   ["What safety features are available?", "Driver and vehicle verification, live trip monitoring, ride PINs, emergency contacts, SOS escalation, trip sharing and two-way ratings support safer journeys."],
   ["Where does LibSwiftRide operate?", "The platform is launching around Greater Monrovia with an operating model designed to expand responsibly across Liberia."],
@@ -74,7 +76,7 @@ const leaders = [
 
 function Link({ href, children, className = "", onClick, ariaCurrent }: { href: string; children: ReactNode; className?: string; onClick?: () => void; ariaCurrent?: "page" | undefined }) {
   return <a href={href} className={className} onClick={(event) => {
-    if (href.startsWith("/")) {
+    if (href.startsWith("/") && !href.startsWith("//") && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
       event.preventDefault();
       window.history.pushState({}, "", href);
       window.dispatchEvent(new PopStateEvent("popstate"));
@@ -108,12 +110,12 @@ function Header() {
 function Footer() {
   const columns = [
     ["Company", [["About","/about"],["Leadership","/leadership"],["Investors & partners","/investors"],["Careers","/contact?intent=careers"],["Contact","/contact"]]],
-    ["Services", [["Passenger rides","/services"],["Airport transfers","/services"],["Business","/business"],["Delivery","/services"]]],
+    ["Services", [["Passenger rides","/services"],["County seat booking","/county-travel"],["Airport transfers","/services"],["Business","/business"],["Delivery","/services"]]],
     ["Support", [["Safety","/safety"],["FAQ","/faq"],["Help centre","/contact?intent=support"]]],
     ["Legal", [["Privacy Policy","/privacy"],["Terms of Service","/terms"],["Driver Terms","/driver-terms"],["Contact","/contact"]]],
   ] as const;
   return <footer className="site-footer"><div className="footer-main">
-    <div className="footer-brand"><Link href="/" className="logo light"><img className="brand-logo-image" src="/brand/libswiftride-logo.png" alt="LibSwiftRide official logo" loading="lazy" /><span>LibSwift<span>Ride</span></span></Link><p>Technology-powered transportation built around Liberia&apos;s people, communities and businesses.</p><div className="footer-company-details"><span>Headquartered in Monrovia, Liberia</span><span>Serving Greater Monrovia at launch</span><a href={`tel:${companyPhone}`}>{companyPhone}</a><Link href="/contact">Contact our mobility team</Link></div><div className="socials" aria-label="LibSwiftRide social media links"><a href="https://www.facebook.com/" target="_blank" rel="noreferrer" aria-label="Facebook">f</a><a href="https://www.linkedin.com/" target="_blank" rel="noreferrer" aria-label="LinkedIn">in</a><a href="https://www.instagram.com/" target="_blank" rel="noreferrer" aria-label="Instagram">ig</a><a href="https://x.com/" target="_blank" rel="noreferrer" aria-label="X">x</a></div></div>
+    <div className="footer-brand"><Link href="/" className="logo light"><img className="brand-logo-image" src="/brand/libswiftride-logo.png" alt="LibSwiftRide official logo" loading="lazy" /><span>LibSwift<span>Ride</span></span></Link><p>Technology-powered transportation built around Liberia&apos;s people, communities and businesses.</p><div className="footer-company-details"><span>Headquartered in Monrovia, Liberia</span><span>Serving Greater Monrovia at launch</span><a href={`tel:${companyPhone}`}>{companyPhone}</a><Link href="/contact">Contact our mobility team</Link></div></div>
     {columns.map(([title,links]) => <div className="footer-column" key={title}><h3>{title}</h3>{links.map(([label,href]) => <Link href={href} key={label}>{label}</Link>)}</div>)}
   </div><div className="footer-bottom"><span>© 2026 LibSwiftRide. All rights reserved.</span><span>Safe rides. Anytime. Anywhere. · Liberia</span></div></footer>;
 }
@@ -130,29 +132,16 @@ function PageHero({ eyebrow, title, description, action }: { eyebrow: string; ti
 }
 
 function MobilityVisual() {
-  const trackingUpdates = [
-    { eta: "4 min", status: "Driver confirmed", location: "Approaching pickup" },
-    { eta: "3 min", status: "Driver en route", location: "Live route updated" },
-    { eta: "2 min", status: "Driver nearby", location: "Arriving shortly" },
-  ];
-  const [trackingStep, setTrackingStep] = useState(0);
-  useEffect(() => {
-    const timer = window.setInterval(() => setTrackingStep((step) => (step + 1) % trackingUpdates.length), 3200);
-    return () => window.clearInterval(timer);
-  }, []);
-  const update = trackingUpdates[trackingStep]!;
   return <div className="mobility-visual mobility-photo">
     <img src="/images/libswiftride-monrovia-hero.png" alt="A LibSwiftRide driver welcoming a passenger beside a vehicle in Monrovia" />
-    <div className="tracking-route" aria-hidden="true"><i /><i /><i /><span /><div className={`tracking-car tracking-car-${trackingStep}`}>LS</div></div>
-    <div className="ride-card live-ride-card" aria-live="polite"><div className="car-icon">LS</div><div><strong>{update.status}</strong><small>{update.location} · Monrovia</small></div><b>{update.eta}</b></div>
-    <div className="visual-label"><span className="pulse" /> Simulated GPS preview</div>
-    <div className="gps-demo-label"><span>Demonstration Route</span><small>Simulated journey · No passenger or personal location data</small></div>
+    <div className="ride-card live-ride-card"><div className="car-icon">LS</div><div><strong>Track your actual trip</strong><small>Sign in to view your assigned driver’s GPS location.</small><a href={passengerAppUrl}>Open live trip tracking →</a></div></div>
+    <div className="visual-label">Live GPS from the driver’s device</div>
   </div>;
 }
-
 function Home() {
   return <Layout>
     <section className="home-hero"><div className="hero-orbit hero-orbit-one" /><div className="hero-orbit hero-orbit-two" /><div className="container hero-grid"><div className="hero-copy"><div className="launch-pill"><span className="pulse" /> Serving Greater Monrovia at launch</div><Eyebrow>Safe rides. Local knowledge. Digital convenience.</Eyebrow><h1>Liberia&apos;s Trusted Digital Transportation Platform</h1><p>Connecting passengers, drivers, and businesses through safe, reliable, and technology-powered mobility.</p><div className="hero-buttons hero-actions"><Link className="button hero-primary" href={passengerAppUrl}>Book a Ride</Link><Link className="button secondary hero-secondary" href="/drive">Drive &amp; Earn</Link><Link className="business-text-cta" href="/business">For business <span aria-hidden="true">→</span></Link></div><p className="hero-assurance">Everyday rides · Airport transfers · Scheduled journeys · Business mobility</p><div className="trust-row">{[["Verified","Driver & vehicle checks"],["Clear","Upfront fare guidance"],["Local","Monrovia-based support"],["Protected","Live trip safeguards"]].map(([icon,label])=><div key={label}><span>{icon}</span><strong>{label}</strong></div>)}</div></div><MobilityVisual /></div></section>
+    <CountyTravelPreview />
     <HowItWorks />
     <FinalTrust />
     <LaunchVision />
@@ -165,70 +154,28 @@ function Home() {
     <BusinessPreview />
     <DriverPreview />
     <AppDownload />
-    <Testimonials />
+
     <FaqPreview />
     <section className="final-cta"><div className="container"><Eyebrow>Ready when you are</Eyebrow><h2>Ready to Move with LibSwiftRide?</h2><p>Book your next journey, build a flexible driving business or give your organisation a smarter way to travel.</p><div className="hero-buttons center final-actions"><Link className="button light-button" href={passengerAppUrl}>Book a Ride</Link><Link className="button outline-light" href="/drive">Become a Driver</Link><Link className="button outline-light" href="/business">Business Solutions</Link></div></div></section>
   </Layout>;
 }
 
 function BookingPreview() {
-  const [message, setMessage] = useState("");
-  const locationSuggestions = [
-    "Broad Street, Monrovia",
-    "Central Monrovia",
-    "Ducor Hill",
-    "Mamba Point",
-    "Sinkor",
-    "Airfield",
-    "Old Road",
-    "Congo Town",
-    "Paynesville",
-    "Red Light",
-    "ELWA Junction",
-    "SKD Sports Complex",
-    "Barnersville",
-    "Gardnersville",
-    "New Georgia",
-    "Logan Town",
-    "Clara Town",
-    "Bushrod Island",
-    "Duala",
-    "Freeport of Monrovia",
-    "Virginia",
-    "Hotel Africa",
-    "Brewerville",
-    "Kendeja",
-    "Thinkers Village",
-    "Marshall",
-    "Roberts International Airport",
-    "Spriggs Payne Airport",
-    "University of Liberia — Capitol Hill",
-    "University of Liberia — Fendall",
-  ];
-  return <section className="booking-preview-section" aria-labelledby="booking-preview-title"><div className="container"><form className="booking-preview" onSubmit={(event) => { event.preventDefault(); setMessage("Demo estimate ready. Open the passenger app to confirm live availability and pricing."); }}>
-    <div className="booking-intro"><Eyebrow>Plan your journey</Eyebrow><h2 id="booking-preview-title">Where can we take you?</h2><p>Preview a journey across Greater Monrovia. No booking is submitted from this demonstration.</p></div>
-    <label><span>Pickup location</span><input list="pickup-location-suggestions" name="pickup" defaultValue="Broad Street, Monrovia" placeholder="Enter an address or landmark" autoComplete="street-address" required /><datalist id="pickup-location-suggestions">{locationSuggestions.map((location)=><option value={location} key={`pickup-${location}`} />)}</datalist></label>
-    <label><span>Destination</span><input list="destination-location-suggestions" name="destination" defaultValue="Sinkor" placeholder="Enter any destination" autoComplete="off" required /><datalist id="destination-location-suggestions">{locationSuggestions.map((location)=><option value={location} key={`destination-${location}`} />)}</datalist></label>
-    <label><span>Ride type</span><select><option>Swift Standard</option><option>Swift Comfort</option><option>Airport Transfer</option></select></label>
-    <label><span>Schedule</span><select><option>Ride now</option><option>Schedule for later</option></select></label>
-    <button className="button booking-submit" type="submit">Get Fare Estimate</button>
-    <p className="booking-message" aria-live="polite">{message}</p>
-  </form></div></section>;
+  return <section className="booking-preview-section" aria-labelledby="booking-preview-title"><div className="container"><div className="booking-preview"><div className="booking-intro"><Eyebrow>Plan your journey</Eyebrow><h2 id="booking-preview-title">Where can we take you?</h2><p>Sign in to enter your pickup and destination, request a server-calculated fare and book your ride.</p></div><a className="button booking-submit" href={passengerAppUrl}>Book and track a ride</a><Link className="button secondary" href="/county-travel">Order county trip seats</Link></div></div></section>;
 }
-
 function TrustFeatures() {
   const reasons = [
     ["01", "Driver verification", "Identity, licence, vehicle and onboarding checks support accountable service across Greater Monrovia."],
     ["02", "Passenger safety", "Ride PINs, trip sharing and clear driver details help passengers travel with greater confidence."],
     ["03", "Emergency support", "Safety escalation and incident workflows connect riders and drivers with Liberia-based support."],
     ["04", "Transparent pricing", "Fare guidance and trip details are presented clearly before a passenger confirms a journey."],
-    ["05", "Secure payments", "Protected payment workflows are being prepared; live payment providers remain disabled in this demonstration."],
+    ["05", "Cash on arrival", "Pay cash on arrival. Your fare and payment status are recorded in your account."],
   ];
   return <section className="why-band" aria-labelledby="trust-title"><div className="container"><div className="why-intro"><div><Eyebrow>Trust, built into every trip</Eyebrow><h2 id="trust-title">More confidence from pickup to destination.</h2></div><p>LibSwiftRide brings identity, trip and support information together so passengers and drivers can make informed decisions at every stage.</p></div><div className="why-grid">{reasons.map(([number,title,body])=><article key={title}><span>{number}</span><h3>{title}</h3><p>{body}</p></article>)}</div><div className="trust-footer"><span>Designed in Liberia</span><span>Driver-first earning model</span><span>86% of every completed fare goes to the driver</span></div></div></section>;
 }
 
 function AppDownload() {
-  return <section className="section app-section"><div className="container app-shell"><div className="app-copy"><Eyebrow>LibSwiftRide in your hand</Eyebrow><h2>One platform. Two focused experiences.</h2><p>Passengers can book and follow journeys while drivers manage trips, availability and earnings through tools designed for Liberia.</p><div className="app-feature-columns"><div><strong>Passenger app</strong>{["Book rides","Track drivers","View fares","Manage payments","Access ride history"].map((item)=><span key={item}>✓ {item}</span>)}</div><div><strong>Driver app</strong>{["Accept trips","View earnings","Manage availability","Access navigation","Receive support"].map((item)=><span key={item}>✓ {item}</span>)}</div></div><div className="app-actions"><Link className="store-button" href={passengerAppUrl}><span>Passenger portal</span><strong>Open ride experience</strong></Link><Link className="store-button" href={driverAppUrl}><span>Driver portal</span><strong>Open driver experience</strong></Link></div><small>Interactive web previews are available. Native app availability will be announced before public launch.</small></div><div className="phone-stage" aria-label="Preview of the LibSwiftRide passenger application"><div className="phone"><div className="phone-top" /><div className="phone-screen"><div className="mini-brand"><img src="/brand/libswiftride-logo.png" alt="LibSwiftRide logo" /><strong>LibSwiftRide</strong></div><span className="mini-greeting">Good morning</span><h3>Where are you going?</h3><div className="mini-field"><i />Current location</div><div className="mini-field destination"><i />Choose destination</div><div className="mini-map"><span /><b>Driver nearby · 3 min</b></div></div></div><div className="app-float-card"><span>Trip protection</span><strong>Live tracking active</strong></div></div></div></section>;
+  return <section className="section app-section"><div className="container app-shell"><div className="app-copy"><Eyebrow>LibSwiftRide in your hand</Eyebrow><h2>One platform. Two focused experiences.</h2><p>Passengers can book and follow journeys while drivers manage trips, availability and earnings through tools designed for Liberia.</p><div className="app-feature-columns"><div><strong>Passenger app</strong>{["Book rides","Track drivers","View fares","Manage payments","Access ride history"].map((item)=><span key={item}>✓ {item}</span>)}</div><div><strong>Driver app</strong>{["Accept trips","View earnings","Manage availability","Access navigation","Receive support"].map((item)=><span key={item}>✓ {item}</span>)}</div></div><div className="app-actions"><Link className="store-button" href={passengerAppUrl}><span>Passenger portal</span><strong>Open ride experience</strong></Link><Link className="store-button" href={driverAppUrl}><span>Driver portal</span><strong>Open driver experience</strong></Link></div><small>Passenger and driver web apps are available. Native app availability will be announced before public launch.</small></div><div className="phone-stage" aria-label="Passenger app features"><div className="phone"><div className="phone-top" /><div className="phone-screen"><div className="mini-brand"><img src="/brand/libswiftride-logo.png" alt="LibSwiftRide logo" /><strong>LibSwiftRide</strong></div><span className="mini-greeting">Good morning</span><h3>Where are you going?</h3><div className="mini-field"><i />Current location</div><div className="mini-field destination"><i />Choose destination</div><div className="mini-map"><span /><b>Sign in to track your ride</b></div></div></div><div className="app-float-card"><span>Trip protection</span><strong>GPS permission required</strong></div></div></div></section>;
 }
 
 function HowItWorks() {
@@ -261,19 +208,11 @@ function LeadershipPreview() {
 }
 
 function BusinessPreview() {
-  return <section className="section business-band"><div className="container business-grid"><div><Eyebrow>LibSwiftRide for Business</Eyebrow><h2>Company travel without the operational guesswork.</h2><p>Manage employee transportation, airport and executive travel, monthly billing, trip reporting, department controls and fleet visibility in one workspace.</p><div className="business-benefits">{["Employee transportation","Airport & executive travel","Monthly billing","Trip reporting","Department controls","Fleet visibility"].map((item)=><span key={item}>✓ {item}</span>)}</div><Link href={businessAppUrl} className="button">Create a Business Account</Link></div><div className="business-dashboard"><div className="dash-top"><span>July mobility</span><strong>LRD 284,600</strong></div><div className="bars">{[42,65,54,78,68,92].map((height,index)=><i key={index} style={{height:`${height}%`}} />)}</div><div className="dash-stats"><span><small>Employees</small><strong>20</strong></span><span><small>On-policy</small><strong>96%</strong></span><span><small>Trips</small><strong>48</strong></span></div></div></div></section>;
+  return <section className="section business-band"><div className="container business-grid"><div><Eyebrow>LibSwiftRide for Business</Eyebrow><h2>Company travel without the operational guesswork.</h2><p>Manage employee transportation, airport and executive travel, monthly billing, trip reporting, department controls and fleet visibility in one workspace.</p><div className="business-benefits">{["Employee transportation","Airport & executive travel","Monthly billing","Trip reporting","Department controls","Fleet visibility"].map((item)=><span key={item}>✓ {item}</span>)}</div><Link href={businessAppUrl} className="button">Create a Business Account</Link></div><div className="business-dashboard"><div className="dash-top"><span>Business mobility</span><strong>Your travel programme</strong></div><div className="benefit-list"><div>Employee access and trip controls</div><div>Travel budgets and approval rules</div><div>Account reporting</div></div><p>Sign in to view your organisation’s actual activity.</p></div></div></section>;
 }
 
 function DriverPreview() {
-  return <section className="section"><div className="container driver-grid"><div className="driver-visual"><div className="earnings-card"><small>This week</small><strong>LRD 18,920</strong><span>86% of completed fares</span></div><div className="online-card"><i /> You’re online</div></div><div><Eyebrow>Drive with LibSwiftRide</Eyebrow><h2>Earn flexibly. Drive with clarity.</h2><div className="benefit-list">{["Flexible earning opportunities","Transparent trip information","Responsive driver support","Built-in safety tools","A clear application process"].map((item)=><div key={item}><span>✓</span>{item}</div>)}</div><Link href="/drive" className="button">Become a Driver</Link></div></div></section>;
-}
-
-function Testimonials() {
-  return <section className="section testimonials-section"><div className="container"><div className="section-heading"><div><Eyebrow>Sample customer experiences for demonstration</Eyebrow><h2>What better mobility can feel like.</h2></div><p className="sample-note">Demonstration content only. These are fictional examples and are not verified customer testimonials.</p></div><div className="testimonial-grid">{[
-    ["“The fare information was clear, and I could share the trip with my family before we moved.”","Sample passenger","Sinkor"],
-    ["“I could see the destination and earnings before accepting. That clarity makes a real difference.”","Sample driver","Paynesville"],
-    ["“One monthly view for employee trips would save our team hours of administrative work.”","Sample business manager","Monrovia"],
-  ].map(([quote,name,location])=><blockquote key={name}><span>“</span><p>{quote}</p><footer><strong>{name}</strong><small>{location} · Demo profile</small></footer></blockquote>)}</div></div></section>;
+  return <section className="section"><div className="container driver-grid"><div className="driver-visual"><div className="earnings-card"><small>Driver fare share</small><strong>86%</strong><span>14% platform commission</span></div><div className="online-card">Availability is managed in your account</div></div><div><Eyebrow>Drive with LibSwiftRide</Eyebrow><h2>Earn flexibly. Drive with clarity.</h2><div className="benefit-list">{["Flexible earning opportunities","Transparent trip information","Responsive driver support","Built-in safety tools","A clear application process"].map((item)=><div key={item}><span>✓</span>{item}</div>)}</div><Link href="/drive" className="button">Become a Driver</Link></div></div></section>;
 }
 
 function FaqPreview({ full = false }: { full?: boolean }) {
@@ -314,7 +253,6 @@ function LaunchVision() {
 }
 
 function InvestorsPage() {
-  const [enquiryStatus, setEnquiryStatus] = useState("");
   const opportunity = [
     ["Urban growth", "Increasing movement across Greater Monrovia creates demand for more reliable and coordinated transportation solutions."],
     ["Digital adoption", "More users are embracing technology-based services, creating room for locally relevant booking, tracking and support."],
@@ -382,8 +320,16 @@ function InvestorsPage() {
       ["Development roadmap", "The platform roadmap documents staged product, operational, safety and expansion priorities.", "Review ready"],
       ["Financial projections", "Assumptions and projections can be discussed with qualified parties and are never presented as historical results.", "On request"],
     ].map(([title,body,status])=><article key={title}><div><h3>{title}</h3><p>{body}</p></div><span>{status}</span></article>)}</div></div></section>
-    <section className="section investor-enquiry-section" id="investor-enquiry"><div className="container investor-enquiry-grid"><div><Eyebrow>Investor enquiry</Eyebrow><h2>Start a focused conversation.</h2><p>Tell us about your organisation and area of interest. This local demonstration validates the enquiry experience but does not transmit or store submitted information.</p><div className="enquiry-contact-note"><strong>Prefer a direct introduction?</strong><span>Use the public Contact page to reach the partnerships team.</span><Link className="arrow-link" href="/contact?intent=investment">Open contact page <span aria-hidden="true">→</span></Link></div></div><form className="investor-enquiry-form" onSubmit={(event)=>{event.preventDefault();setEnquiryStatus("Enquiry prepared successfully. No information was transmitted from this local demonstration.");}}><div className="form-row"><label>Full name<input name="name" autoComplete="name" required /></label><label>Work email<input name="email" type="email" autoComplete="email" required /></label></div><label>Organisation<input name="organisation" autoComplete="organization" required /></label><label>Area of interest<select name="interest"><option>Strategic investment</option><option>Corporate mobility</option><option>Fleet partnership</option><option>Technology or payments</option><option>Institutional collaboration</option><option>Safety ecosystem</option></select></label><label>Message<textarea name="message" rows={5} required /></label><button className="button" type="submit">Prepare Investment Enquiry</button><p className="enquiry-status" aria-live="polite">{enquiryStatus}</p></form></div></section>
+    <section className="section investor-enquiry-section" id="investor-enquiry"><div className="container narrow"><Eyebrow>Investor enquiry</Eyebrow><h2>Start a focused conversation.</h2><p>Contact our team to discuss your organisation, investment interests or partnership proposal.</p><Link className="button" href="/contact?intent=investment">Contact the partnerships team</Link></div></section>
   </Layout>;
+}
+
+function CountyTravelPreview() {
+  return <section className="section county-public-preview"><div className="container split-feature"><div><Eyebrow>County Travel · Liberia</Eyebrow><h2>Order seats for your next county trip.</h2><p>Search scheduled journeys between Liberia’s 15 counties. Choose one or more passenger seats, review the total fare, and send your request to the driver.</p><Link className="button" href="/county-travel">Find trips &amp; order seats</Link></div><ol className="county-public-steps"><li>Choose your departure and destination counties.</li><li>Review pickup station, date, vehicle and available seats.</li><li>Request your seats and wait for driver approval.</li><li>Pay cash on arrival. Your account shows the booking status.</li></ol></div></section>;
+}
+
+function CountyTravelPage() {
+  return <><a className="skip-link" href="#main-content">Skip to main content</a><Header /><PageHero eyebrow="County Travel" title="Find a county trip. Order your seats." description="Search scheduled journeys across Liberia’s 15 counties. Sign in to review available trips, request passenger seats and follow driver approval. Pickup times are shown in Africa/Monrovia." /><div className="county-app-shell public-county-booking"><Shell product="County Travel" demoRole="PASSENGER" embedded><CountyTravel mode="PASSENGER" /></Shell></div><Footer /></>;
 }
 
 function ServicesPage() {
@@ -416,16 +362,15 @@ function LeaderProfile({ leader }: { leader: typeof leaders[number] }) {
 }
 
 function ContactPage() {
-  return <Layout><PageHero eyebrow="Contact LibSwiftRide" title="Let’s move the conversation forward." description="Choose the team that best matches your enquiry. For an active ride or urgent safety concern, use in-app support." /><section className="section"><div className="container contact-grid"><div className="contact-options"><article><h3>Company phone</h3><p>Call the registered LibSwiftRide company number.</p><a href={`tel:${companyPhone}`}>{companyPhone} →</a></article>{([["Passenger support","Ride questions, receipts and account help."],["Driver support","Applications, documents and driver operations."],["Business","Employee transportation and billing programmes."],["Partnerships","Fleet, airport and community mobility opportunities."]] as const).map(([title,body])=><article key={title}><h3>{title}</h3><p>{body}</p><a href={`mailto:${title.toLowerCase().split(" ")[0]}@libswiftride.example`}>Email team →</a></article>)}</div><form className="contact-form" onSubmit={(event)=>event.preventDefault()}><h2>Send an enquiry</h2><label>Full name<input required /></label><label>Work email<input type="email" required /></label><label>Topic<select><option>Passenger support</option><option>Driver application</option><option>Business account</option><option>Fleet partnership</option></select></label><label>Message<textarea rows={5} required /></label><button className="button" type="submit">Prepare message</button><small>Demonstration form. No message is transmitted from this local preview.</small></form></div></section></Layout>;
+  return <Layout><PageHero eyebrow="Contact LibSwiftRide" title="Let’s keep Liberia moving." description="Contact our team for passenger support, driver applications, county trips, business travel and partnerships." /><section className="section"><div className="container contact-options"><article><h3>Company phone</h3><p>Speak with our team about your enquiry. For an active trip, use your account’s support tools.</p><a href={`tel:${companyPhone}`}>Call {companyPhone} →</a></article>{companyEmail && <article><h3>Email our team</h3><p>Include the subject of your enquiry and your preferred contact details.</p><a href={`mailto:${companyEmail}`}>{companyEmail} →</a></article>}<article><h3>County Travel seats</h3><p>Search scheduled county trips and request seats through your passenger account.</p><Link href="/county-travel">Find county trips →</Link></article></div></section></Layout>;
 }
-
 function LegalPage({ type }: { type: "privacy" | "terms" }) {
   const privacy = type === "privacy";
-  return <Layout><PageHero eyebrow={privacy ? "Privacy Policy" : "Terms of Service"} title={privacy ? "Your information deserves careful protection." : "Clear expectations for using LibSwiftRide."} description={`Local demonstration policy summary · Last updated July 2026`} /><section className="section"><article className="container narrow prose"><h2>{privacy ? "Information we handle" : "Using the platform"}</h2><p>{privacy ? "LibSwiftRide processes account, booking, trip, location, payment-status and support information needed to provide mobility services. Sensitive information is limited, access-controlled and never intended for public display." : "Users must provide accurate account information, respect passengers and drivers, follow safety requirements and use the platform only for lawful transportation and delivery activities."}</p><h2>{privacy ? "How information is used" : "Fares and payments"}</h2><p>{privacy ? "Information supports booking, dispatch, safety, customer support, fraud prevention, billing and service improvement. Precise location history is restricted and retained only according to documented operational needs." : "Fare estimates and final charges are calculated by the platform. Available payment methods and any fees are shown during booking. Provider availability may vary by service area."}</p><h2>{privacy ? "Your choices" : "Safety and conduct"}</h2><p>{privacy ? "You may request access, correction or account support through the Contact page. Some records must be retained for safety, legal, financial or dispute-resolution requirements." : "Harassment, unsafe conduct, fraud and misuse are prohibited. LibSwiftRide may suspend access when necessary to protect users, investigate incidents or comply with applicable requirements."}</p><h2>Contact</h2><p>Questions about this policy can be directed through the LibSwiftRide Contact page. Final production policies will be reviewed for applicable Liberian requirements before launch.</p></article></section></Layout>;
+  return <Layout><PageHero eyebrow={privacy ? "Privacy Policy" : "Terms of Service"} title={privacy ? "Your information deserves careful protection." : "Clear expectations for using LibSwiftRide."} description={`Draft policy summary · Final policy review pending`} /><section className="section"><article className="container narrow prose"><h2>{privacy ? "Information we handle" : "Using the platform"}</h2><p>{privacy ? "LibSwiftRide processes account, booking, trip, location, payment-status and support information needed to provide mobility services. Sensitive information is limited, access-controlled and never intended for public display." : "Users must provide accurate account information, respect passengers and drivers, follow safety requirements and use the platform only for lawful transportation and delivery activities."}</p><h2>{privacy ? "How information is used" : "Fares and payments"}</h2><p>{privacy ? "Information supports booking, dispatch, safety, customer support, fraud prevention, billing and service improvement. Precise location history is restricted and retained only according to documented operational needs." : "Fare estimates and final charges are calculated by the platform. Available payment methods and any fees are shown during booking. Provider availability may vary by service area."}</p><h2>{privacy ? "Your choices" : "Safety and conduct"}</h2><p>{privacy ? "You may request access, correction or account support through the Contact page. Some records must be retained for safety, legal, financial or dispute-resolution requirements." : "Harassment, unsafe conduct, fraud and misuse are prohibited. LibSwiftRide may suspend access when necessary to protect users, investigate incidents or comply with applicable requirements."}</p><h2>Contact</h2><p>Questions about this policy can be directed through the LibSwiftRide Contact page. Final production policies will be reviewed for applicable Liberian requirements before launch.</p></article></section></Layout>;
 }
 
 function DriverTermsPage() {
-  return <Layout><PageHero eyebrow="Driver Terms" title="Clear standards for earning with LibSwiftRide." description="Local demonstration policy summary · Last updated August 2026" /><section className="section"><article className="container narrow prose"><h2>Driver eligibility</h2><p>Drivers must provide accurate identity, licence, vehicle, insurance and other required information. Access to trips begins only after verification and onboarding review.</p><h2>Trips and earnings</h2><p>Drivers receive 86% of every completed fare. LibSwiftRide retains a 14% platform commission. Trip records, adjustments and approved incentives are shown transparently.</p><h2>Safety and conduct</h2><p>Drivers must operate safely, treat passengers respectfully, protect passenger information and report incidents promptly. Fraud, harassment, unsafe driving and account sharing are prohibited.</p><h2>Demonstration status</h2><p>This preview does not activate real trips or live payments. Final driver terms will be reviewed for applicable Liberian requirements before public launch.</p></article></section></Layout>;
+  return <Layout><PageHero eyebrow="Driver Terms" title="Clear standards for earning with LibSwiftRide." description="Draft driver terms · Final policy review pending" /><section className="section"><article className="container narrow prose"><h2>Driver eligibility</h2><p>Drivers must provide accurate identity, licence, vehicle, insurance and other required information. Access to trips begins only after verification and onboarding review.</p><h2>Trips and earnings</h2><p>Drivers receive 86% of every completed fare. LibSwiftRide retains a 14% platform commission. Trip records, adjustments and approved incentives are shown transparently.</p><h2>Safety and conduct</h2><p>Drivers must operate safely, treat passengers respectfully, protect passenger information and report incidents promptly. Fraud, harassment, unsafe driving and account sharing are prohibited.</p><h2>Service and payment availability</h2><p>Bookings use cash on arrival. Electronic payments are unavailable. County seat requests require driver approval; county payment settlement is not yet recorded in an earnings ledger. Final driver terms require review before public service launch.</p></article></section></Layout>;
 }
 
 function NotFound() {
@@ -440,11 +385,22 @@ function App() {
     return () => window.removeEventListener("popstate", update);
   }, []);
   useEffect(() => {
-    const labels: Record<string,string> = {"/":"Liberia Moves Better","/about":"About","/services":"Services","/safety":"Safety","/business":"Business","/drive":"Drive","/leadership":"Leadership","/investors":"Investment & Partnerships","/leadership/jerry-toe":"Jerry G. Toe","/leadership/matthew-gaye":"Matthew P. Gaye Jr.","/leadership/jerry-g-toe":"Jerry G. Toe","/leadership/matthew-p-gaye-jr":"Matthew P. Gaye Jr.","/contact":"Contact","/faq":"FAQ","/privacy":"Privacy Policy","/terms":"Terms of Service","/driver-terms":"Driver Terms"};
-    document.title = `${labels[path] ?? "LibSwiftRide"} | LibSwiftRide`;
+    const labels: Record<string,string> = {"/":"Liberia Moves Better","/about":"About","/services":"Services","/county-travel":"County Travel seat booking","/safety":"Safety","/business":"Business","/drive":"Drive","/leadership":"Leadership","/investors":"Investment & Partnerships","/leadership/jerry-toe":"Jerry G. Toe","/leadership/matthew-gaye":"Matthew P. Gaye Jr.","/leadership/jerry-g-toe":"Jerry G. Toe","/leadership/matthew-p-gaye-jr":"Matthew P. Gaye Jr.","/contact":"Contact","/faq":"FAQ","/privacy":"Privacy Policy","/terms":"Terms of Service","/driver-terms":"Driver Terms"};
+    document.title = `${labels[path] ?? "Page not found"} | LibSwiftRide`;
+    const canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (canonical && publicEnvironment?.VITE_SITE_URL) {
+      const canonicalPath = path === "/leadership/jerry-g-toe" ? "/leadership/jerry-toe" : path === "/leadership/matthew-p-gaye-jr" ? "/leadership/matthew-gaye" : path;
+      canonical.href = new URL(canonicalPath, publicEnvironment.VITE_SITE_URL).href;
+      document.querySelector<HTMLMetaElement>('meta[property="og:url"]')?.setAttribute("content", canonical.href);
+    }
+    document.querySelector<HTMLMetaElement>('meta[property="og:title"]')?.setAttribute("content", document.title);
+    let robots = document.querySelector<HTMLMetaElement>('meta[name="robots"]');
+    if (!robots) { robots = document.createElement("meta"); robots.name = "robots"; document.head.appendChild(robots); }
+    robots.content = !allRoutes.has(path) || ["/privacy", "/terms", "/driver-terms"].includes(path) ? "noindex, follow" : "index, follow";
   }, [path]);
   if (!allRoutes.has(path)) return <NotFound />;
   if (path === "/") return <Home />;
+  if (path === "/county-travel") return <CountyTravelPage />;
   if (path === "/services") return <ServicesPage />;
   if (path === "/safety") return <SafetyPage />;
   if (path === "/business") return <BusinessPage />;

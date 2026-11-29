@@ -8,3 +8,14 @@ coverage
 docs/*
 !docs/openapi.yaml
 *.log
+
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!**/.env.example
+.preview-runtime
+.worktrees
+.codex-runtime
+test-results
+playwright-report

@@ -13,11 +13,13 @@ afterAll(async () => { await prisma.$disconnect(); await redis.quit(); });
 async function fixture() {
   const base = { firstName: "Fictional", lastName: "Compliance", passwordHash: "unusable-test", status: "ACTIVE" as const };
   const admin = await prisma.user.create({ data: { ...base, phone: `fictional-admin-${randomUUID()}`, role: "ADMIN" } });
-  const user = await prisma.user.create({ data: { ...base, phone: `fictional-driver-${randomUUID()}`, role: "DRIVER", driver: { create: { licenseNumber: randomUUID(), kycCase: { create: {} } } } }, include: { driver: { include: { kycCase: true } } } });
+  const user = await prisma.user.create({ data: { ...base, phone: `fictional-driver-${randomUUID()}`, role: "DRIVER", driver: { create: { licenseNumber: randomUUID(), nationalIdRef: randomUUID(), residentialAddress: "Fictional Monrovia address", dateOfBirth: new Date("1990-01-01T00:00:00Z"), vehicle: { create: { make: "Fictional", model: "Test", year: 2025, color: "White", plateNumber: randomUUID(), category: "SEDAN", active: false } }, kycCase: { create: {} } } } }, include: { driver: { include: { kycCase: true } } } });
   const passenger = await prisma.user.create({ data: { ...base, phone: `fictional-passenger-${randomUUID()}`, role: "PASSENGER" } });
   const driverId = user.driver!.id; const caseId = user.driver!.kycCase!.id;
-  for (const type of ["DRIVER_LICENSE", "VEHICLE_REGISTRATION", "INSURANCE", "INSPECTION", "PROFILE_PHOTO"] as const) await completeKycDocument({ userId: user.id, caseId, type, storageKey: `kyc/clean/${randomUUID()}`, checksum: "a".repeat(64), sizeBytes: 4, mimeType: "image/jpeg", scannedAt: new Date() });
+  for (const type of ["DRIVER_LICENSE", "NATIONAL_ID", "VEHICLE_REGISTRATION", "INSURANCE", "INSPECTION", "VEHICLE_PHOTOS", "PROFILE_PHOTO"] as const) await completeKycDocument({ userId: user.id, caseId, type, storageKey: `kyc/clean/${randomUUID()}`, checksum: "a".repeat(64), sizeBytes: 4, mimeType: "image/jpeg", scannedAt: new Date() });
   await submitKyc(user.id); await reviewKyc({ caseId, actorId: admin.id, decision: "APPROVED" });
+  // Exercise provisioning an approved operator with no assigned vehicle.
+  await prisma.vehicle.delete({ where: { driverId } });
   const dates = new Date(Date.now() + 365 * 86_400_000).toISOString();
   const input = { make: "Fictional", model: "Test", year: 2025, color: "White", plateNumber: randomUUID().slice(0, 20), insuranceExpiresAt: dates, inspectionExpiresAt: dates, registrationExpiresAt: dates, evidenceReference: `fictional-review-${randomUUID()}` };
   const adminToken = (await issueTokens({ sub: admin.id, role: "ADMIN", mfa: true })).accessToken;
